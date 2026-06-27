@@ -1,0 +1,69 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: Arial, sans-serif;
+  direction: rtl;
+}
+
+.app {
+  min-height: 100vh;
+  background: radial-gradient(circle at top, #214f8f, #07111f 65%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.menu-card {
+  width: 420px;
+  padding: 36px;
+  border-radius: 28px;
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(12px);
+  text-align: center;
+  color: white;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+h1 {
+  margin: 0;
+  font-size: 64px;
+  letter-spacing: 6px;
+}
+
+.subtitle {
+  margin: 8px 0 28px;
+  color: #d8e6ff;
+  font-size: 18px;
+}
+
+.buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+button {
+  border: none;
+  border-radius: 16px;
+  padding: 16px 20px;
+  font-size: 19px;
+  font-weight: bold;
+  cursor: pointer;
+  background: linear-gradient(135deg, #ffe08a, #ffb13d);
+  color: #1c1c1c;
+  transition: 0.2s;
+}
+
+button:hover {
+  transform: translateY(-2px);
+  filter: brightness(1.08);
+}
+
+.logout {
+  background: linear-gradient(135deg, #ff7777, #d72d2d);
+  color: white;
+}

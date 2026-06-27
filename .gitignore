@@ -1,0 +1,6 @@
+client/
+**/node_modules/
+.env
+dist
+.vite
+.DS_Store
