@@ -1,119 +1,99 @@
 import { useNavigate } from "react-router-dom";
+import { useAuth } from "../hooks/useAuth";
 
 function Welcome() {
   const navigate = useNavigate();
+  const { setUser } = useAuth();
 
   const enterAsGuest = () => {
-    localStorage.setItem("username", "Guest");
-    localStorage.setItem("isGuest", "true");
+    setUser({
+      username: "Guest",
+      isGuest: true,
+    });
     navigate("/menu");
   };
 
   return (
     <div style={page}>
-      <div style={card}>
-        <div style={logoCircle}>🂡</div>
+      <main style={stage}>
+        <h1 style={title}>YANIV</h1>
 
-        <h1 style={title}>YANIV ONLINE</h1>
-        <p style={subtitle}>משחק הקלפים יניב אונליין</p>
+        <div style={buttonStack}>
+          <button style={loginBtn} onClick={() => navigate("/login")}>
+            התחברות
+          </button>
 
-        <button style={mainBtn} onClick={() => navigate("/login")}>
-          התחברות
-        </button>
+          <button style={signupBtn} onClick={() => navigate("/signup")}>
+            הרשמה
+          </button>
 
-        <button style={secondaryBtn} onClick={() => navigate("/signup")}>
-          הרשמה
-        </button>
-
-        <div style={divider} />
-
-        <button style={guestBtn} onClick={enterAsGuest}>
-          כניסה כאורח
-        </button>
-      </div>
+          <button style={guestBtn} onClick={enterAsGuest}>
+            כניסה כאורח
+          </button>
+        </div>
+      </main>
     </div>
   );
 }
 
 const page = {
   minHeight: "100vh",
-  background:
-    "radial-gradient(circle at top, #334155, #0f172a 55%, #020617)",
-  display: "flex",
-  justifyContent: "center",
-  alignItems: "center",
+  background: "#121212",
+  color: "white",
+  display: "grid",
+  placeItems: "center",
   direction: "rtl",
   fontFamily: "Arial",
   padding: "20px",
   boxSizing: "border-box",
 };
 
-const card = {
-  width: "380px",
-  background: "rgba(15, 23, 42, 0.92)",
-  padding: "38px",
-  borderRadius: "28px",
-  display: "flex",
-  flexDirection: "column",
-  gap: "15px",
-  boxShadow: "0 20px 45px rgba(0,0,0,0.45)",
-  border: "1px solid rgba(255,255,255,0.12)",
-};
-
-const logoCircle = {
-  width: "86px",
-  height: "86px",
-  borderRadius: "50%",
-  background: "linear-gradient(135deg, #2563eb, #38bdf8)",
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  fontSize: "48px",
-  margin: "0 auto 6px",
-  boxShadow: "0 10px 25px rgba(37,99,235,0.45)",
+const stage = {
+  width: "min(940px, 100%)",
+  minHeight: "min(640px, calc(100vh - 40px))",
+  display: "grid",
+  alignContent: "center",
+  justifyItems: "center",
+  gap: "46px",
 };
 
 const title = {
-  color: "white",
-  textAlign: "center",
-  fontSize: "42px",
-  margin: "0",
-  letterSpacing: "2px",
+  margin: 0,
+  color: "#00aaff",
+  fontSize: "clamp(58px, 12vw, 92px)",
+  fontWeight: 900,
+  letterSpacing: 0,
 };
 
-const subtitle = {
-  color: "#cbd5e1",
-  textAlign: "center",
-  margin: "0 0 15px",
-  fontSize: "17px",
+const buttonStack = {
+  width: "min(280px, 100%)",
+  display: "grid",
+  gap: "15px",
 };
 
-const mainBtn = {
-  padding: "15px",
-  borderRadius: "14px",
-  border: "none",
-  fontSize: "18px",
-  background: "linear-gradient(135deg, #2563eb, #1d4ed8)",
+const baseBtn = {
+  height: "65px",
+  borderRadius: "12px",
+  border: "2px solid #ffffff",
   color: "white",
+  fontSize: "20px",
   fontWeight: "bold",
   cursor: "pointer",
 };
 
-const secondaryBtn = {
-  ...mainBtn,
-  background: "linear-gradient(135deg, #0f766e, #115e59)",
+const loginBtn = {
+  ...baseBtn,
+  background: "#0078ff",
+};
+
+const signupBtn = {
+  ...baseBtn,
+  background: "#00a078",
 };
 
 const guestBtn = {
-  ...mainBtn,
-  background: "linear-gradient(135deg, #64748b, #475569)",
-};
-
-const divider = {
-  width: "100%",
-  height: "1px",
-  background: "rgba(255,255,255,0.18)",
-  margin: "12px 0",
+  ...baseBtn,
+  background: "#8c6e00",
 };
 
 export default Welcome;

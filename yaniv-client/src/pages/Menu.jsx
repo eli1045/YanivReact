@@ -1,9 +1,21 @@
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../hooks/useAuth";
+import { API_BASE_URL } from "../services/api";
+import defaultProfileImage from "../assets/default_profile.jpg";
+import { getGuestOnlineName } from "../utils/guestPlayer";
 
 function Menu() {
   const navigate = useNavigate();
   const { user, setUser } = useAuth();
+  const [matchmakingRoom, setMatchmakingRoom] = useState(null);
+  const [matchmakingStatus, setMatchmakingStatus] = useState("");
+  const [isMatchmaking, setIsMatchmaking] = useState(false);
+  const machineStats = JSON.parse(
+    localStorage.getItem("yanivMachineStats") || "{}"
+  );
+  const hasMachineStats = (machineStats.games || 0) > 0;
+  const avatarSource = user.profileImage;
 
   const logout = () => {
     localStorage.removeItem("user");
@@ -16,148 +28,333 @@ function Menu() {
     navigate("/");
   };
 
+  const requireRegisteredUser = (targetAction) => {
+    if (!user.isGuest) {
+      targetAction();
+      return;
+    }
+
+    setMatchmakingRoom(null);
+    setIsMatchmaking(false);
+    setMatchmakingStatus("כדי לשחק בטורניר צריך להתחבר או להירשם");
+  };
+
+  const startOnlineMatchmaking = async () => {
+    if (isMatchmaking) return;
+
+    const onlinePlayerName = user.isGuest
+      ? getGuestOnlineName()
+      : user.username;
+
+    setIsMatchmaking(true);
+    setMatchmakingStatus("מחפשים יריב...");
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/matchmaking/showdown`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ username: onlinePlayerName }),
+      });
+      const data = await response.json();
+
+      if (!response.ok) {
+        setMatchmakingStatus(data.message || "לא הצלחנו להתחיל שידוך");
+        setIsMatchmaking(false);
+        return;
+      }
+
+      if (data.room?.status === "playing") {
+        navigate(`/online-showdown?room=${data.room.code}`);
+        return;
+      }
+
+      setMatchmakingRoom(data.room);
+      setMatchmakingStatus("מחכים לשחקן נוסף...");
+    } catch {
+      setMatchmakingStatus("אין חיבור לשרת כרגע");
+      setIsMatchmaking(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!matchmakingRoom?.code || matchmakingRoom.status === "playing") {
+      return undefined;
+    }
+
+    const interval = setInterval(async () => {
+      try {
+        const response = await fetch(
+          `${API_BASE_URL}/rooms/${
+            matchmakingRoom.code
+          }?username=${encodeURIComponent(
+            user.isGuest ? getGuestOnlineName() : user.username
+          )}`
+        );
+        const data = await response.json();
+
+        if (response.ok && data.room?.status === "playing") {
+          navigate(`/online-showdown?room=${data.room.code}`);
+        }
+      } catch {
+        setMatchmakingStatus("אין חיבור לשרת כרגע");
+        setIsMatchmaking(false);
+      }
+    }, 2000);
+
+    return () => clearInterval(interval);
+  }, [matchmakingRoom, navigate, user.isGuest, user.username]);
+
   return (
     <div style={page}>
-      <div style={topBar}>
-        <div style={userBox}>
-          שלום, {user.username} {user.isGuest ? "(אורח)" : ""}
-        </div>
+      <main style={stage}>
+        <header style={topBar}>
+          <button
+            style={profileButton}
+            onClick={() => (user.isGuest ? null : navigate("/profile"))}
+            title="פרופיל"
+          >
+            <img src={avatarSource || defaultProfileImage} alt="" style={avatarImg} />
+          </button>
 
-        <button onClick={logout} style={logoutBtn} title="התנתקות">
-          🚪
-        </button>
-      </div>
+          <div style={hello}>
+            שלום, {user.username} {user.isGuest ? "(אורח)" : ""}
+          </div>
 
-      <div style={card}>
-        <div style={logoCircle}>🂡</div>
+          <button onClick={logout} style={logoutBtn}>
+            התנתקות
+          </button>
+        </header>
 
-        <h1 style={title}>YANIV</h1>
-        <p style={subtitle}>בחר מצב משחק</p>
+        <section style={center}>
+          <h1 style={title}>YANIV</h1>
 
-        <button style={mainBtn} onClick={() => navigate("/machine-game")}>
-          משחק מול מחשב
-        </button>
+          {hasMachineStats && (
+            <div style={quickStats}>
+              מול מחשב: {machineStats.wins || 0} ניצחונות /{" "}
+              {machineStats.losses || 0} הפסדים
+            </div>
+          )}
 
-        <button style={mainBtn} onClick={() => navigate("/online-showdown")}>
-          משחק אונליין
-        </button>
+          <div style={buttonStack}>
+            <button
+              style={onlineBtn}
+              onClick={startOnlineMatchmaking}
+              disabled={isMatchmaking}
+            >
+              <span style={buttonIcon}>🌐</span>
+              {isMatchmaking ? "מחפש יריב..." : "Online ShowDown"}
+            </button>
 
-        <button style={disabledBtn} onClick={() => alert("נבנה בהמשך")}>
-          טורניר אונליין
-        </button>
+            <button
+              style={machineBtn}
+              onClick={() => navigate("/machine-game?auto=1")}
+            >
+              <span style={buttonIcon}>🃏</span>
+              Machine Game
+            </button>
 
-        <button style={secondaryBtn} onClick={() => navigate("/profile")}>
-          פרופיל
-        </button>
+            <button
+              style={tournamentBtn}
+              onClick={() =>
+                requireRegisteredUser(() => navigate("/tournament"))
+              }
+            >
+              <span style={buttonIcon}>🏆</span>
+              Online Tournament
+            </button>
+          </div>
 
-        <button style={secondaryBtn} onClick={() => navigate("/instructions")}>
-          הוראות
-        </button>
-      </div>
+          {matchmakingStatus && (
+            <div style={matchmakingBox}>{matchmakingStatus}</div>
+          )}
+        </section>
+
+        <footer style={bottomBar}>
+          <button style={settingsBtn} onClick={() => navigate("/settings")} title="הגדרות">
+            ⚙
+          </button>
+
+          <button style={instructionsBtn} onClick={() => navigate("/instructions")}>
+            הוראות
+          </button>
+        </footer>
+      </main>
     </div>
   );
 }
 
 const page = {
   minHeight: "100vh",
-  background:
-    "radial-gradient(circle at top, #334155, #0f172a 55%, #020617)",
+  background: "#141414",
   color: "white",
-  display: "flex",
-  justifyContent: "center",
-  alignItems: "center",
+  display: "grid",
+  placeItems: "center",
   fontFamily: "Arial",
   direction: "rtl",
-  padding: "20px",
+  padding: "18px",
   boxSizing: "border-box",
 };
 
-const topBar = {
-  position: "absolute",
-  top: "20px",
-  right: "20px",
-  left: "20px",
-  display: "flex",
-  justifyContent: "space-between",
-  alignItems: "center",
+const stage = {
+  width: "min(940px, 100%)",
+  minHeight: "min(640px, calc(100vh - 36px))",
+  position: "relative",
+  display: "grid",
+  gridTemplateRows: "auto 1fr auto",
 };
 
-const userBox = {
-  fontSize: "17px",
-  background: "rgba(15, 23, 42, 0.85)",
-  padding: "11px 17px",
-  borderRadius: "14px",
-  border: "1px solid rgba(255,255,255,0.14)",
+const topBar = {
+  display: "grid",
+  gridTemplateColumns: "72px 1fr auto",
+  alignItems: "center",
+  gap: "14px",
+};
+
+const profileButton = {
+  width: "64px",
+  height: "64px",
+  borderRadius: "50%",
+  border: "2px solid #78b8ff",
+  background: "#232328",
+  color: "white",
+  fontSize: "28px",
+  cursor: "pointer",
+  overflow: "hidden",
+};
+
+const avatarImg = {
+  width: "100%",
+  height: "100%",
+  objectFit: "cover",
+};
+
+const hello = {
+  justifySelf: "center",
+  color: "#d6d6d6",
+  fontSize: "20px",
 };
 
 const logoutBtn = {
-  fontSize: "23px",
-  background: "rgba(15, 23, 42, 0.85)",
+  minWidth: "105px",
+  height: "42px",
+  borderRadius: "10px",
+  border: "1px solid #ffffff",
+  background: "#8c2828",
   color: "white",
-  border: "1px solid rgba(255,255,255,0.18)",
-  borderRadius: "14px",
-  padding: "9px 15px",
+  fontWeight: "bold",
   cursor: "pointer",
 };
 
-const card = {
-  width: "390px",
-  background: "rgba(15, 23, 42, 0.92)",
-  padding: "38px",
-  borderRadius: "28px",
-  display: "flex",
-  flexDirection: "column",
-  gap: "13px",
-  boxShadow: "0 20px 45px rgba(0,0,0,0.45)",
-  border: "1px solid rgba(255,255,255,0.12)",
-};
-
-const logoCircle = {
-  width: "84px",
-  height: "84px",
-  borderRadius: "50%",
-  background: "linear-gradient(135deg, #2563eb, #38bdf8)",
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  fontSize: "46px",
-  margin: "0 auto 5px",
+const center = {
+  display: "grid",
+  alignContent: "center",
+  justifyItems: "center",
+  gap: "18px",
 };
 
 const title = {
-  fontSize: "50px",
-  margin: "0",
-  textAlign: "center",
-  letterSpacing: "3px",
+  margin: 0,
+  color: "#00aaff",
+  fontSize: "clamp(56px, 11vw, 86px)",
+  fontWeight: 900,
+  letterSpacing: 0,
 };
 
-const subtitle = {
-  color: "#cbd5e1",
+const quickStats = {
+  width: "min(320px, 100%)",
+  padding: "10px 12px",
+  borderRadius: "8px",
+  background: "#272727",
+  border: "1px solid #8c7a22",
+  color: "#ffe89a",
   textAlign: "center",
-  margin: "0 0 12px",
-  fontSize: "17px",
-};
-
-const mainBtn = {
-  padding: "15px",
-  fontSize: "18px",
-  borderRadius: "14px",
-  border: "none",
-  cursor: "pointer",
-  background: "linear-gradient(135deg, #2563eb, #1d4ed8)",
-  color: "white",
+  fontSize: "15px",
   fontWeight: "bold",
 };
 
-const secondaryBtn = {
-  ...mainBtn,
-  background: "linear-gradient(135deg, #475569, #334155)",
+const buttonStack = {
+  width: "min(320px, 100%)",
+  display: "grid",
+  gap: "14px",
 };
 
-const disabledBtn = {
-  ...mainBtn,
-  background: "linear-gradient(135deg, #64748b, #475569)",
-  opacity: 0.75,
+const baseBtn = {
+  height: "58px",
+  borderRadius: "12px",
+  border: "2px solid #ffffff",
+  color: "white",
+  fontSize: "18px",
+  fontWeight: "bold",
+  cursor: "pointer",
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  gap: "10px",
+};
+
+const buttonIcon = {
+  fontSize: "24px",
+};
+
+const onlineBtn = {
+  ...baseBtn,
+  background: "#8c5adc",
+};
+
+const machineBtn = {
+  ...baseBtn,
+  background: "#0078ff",
+};
+
+const tournamentBtn = {
+  ...baseBtn,
+  background: "#32b478",
+};
+
+const matchmakingBox = {
+  width: "min(320px, 100%)",
+  minHeight: "42px",
+  display: "grid",
+  placeItems: "center",
+  padding: "8px 12px",
+  borderRadius: "10px",
+  background: "#2b2719",
+  border: "1px solid #8c7a22",
+  color: "#fef3c7",
+  fontWeight: "bold",
+  textAlign: "center",
+  boxSizing: "border-box",
+};
+
+const bottomBar = {
+  display: "flex",
+  justifyContent: "space-between",
+  alignItems: "center",
+  paddingBottom: "4px",
+};
+
+const settingsBtn = {
+  width: "50px",
+  height: "50px",
+  borderRadius: "12px",
+  border: "2px solid #8f8f8f",
+  background: "#232328",
+  color: "white",
+  fontSize: "24px",
+  cursor: "pointer",
+};
+
+const instructionsBtn = {
+  minWidth: "112px",
+  height: "46px",
+  borderRadius: "10px",
+  border: "1px solid #ffffff",
+  background: "#40404a",
+  color: "white",
+  fontWeight: "bold",
+  cursor: "pointer",
 };
 
 export default Menu;
