@@ -40,7 +40,12 @@ function Settings() {
                 state: location.state?.returnState,
               })
             }
-            label={location.state?.returnTo?.startsWith("/online-showdown") ? "חזרה למשחק" : "חזרה לתפריט"}
+            label={
+              location.state?.returnTo?.startsWith("/online-showdown") ||
+              location.state?.returnTo?.startsWith("/machine-game")
+                ? "חזרה למשחק"
+                : "חזרה לתפריט"
+            }
           />
           <h1 style={title}>הגדרות</h1>
           <div aria-hidden="true" />

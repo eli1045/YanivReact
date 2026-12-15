@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import BackButton from "../components/BackButton";
 import SettingsButton from "../components/SettingsButton";
 import { useAuth } from "../hooks/useAuth";
@@ -17,6 +17,7 @@ import {
 
 function MachineGame() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const { user } = useAuth();
   const playerDisplayName = user?.isGuest
@@ -242,7 +243,13 @@ function MachineGame() {
     <div style={page}>
       <div style={gameNav}>
         <BackButton onClick={() => navigate("/menu")} label="חזרה לתפריט" />
-        <SettingsButton onClick={() => navigate("/settings")} />
+        <SettingsButton
+          onClick={() =>
+            navigate("/settings", {
+              state: { returnTo: `${location.pathname}${location.search}` },
+            })
+          }
+        />
       </div>
 
       <h1 style={title}>MachineGame</h1>
