@@ -18,6 +18,7 @@ import Menu from "./pages/Menu";
 import MachineGame from "./pages/MachineGame";
 import OnlineShowdown from "./pages/OnlineShowDown";
 import Profile from "./pages/Profile";
+import AdminUsers from "./pages/AdminUsers";
 import EditProfile from "./pages/EditProfile";
 import Instructions from "./pages/Instructions";
 import Settings from "./pages/Settings";
@@ -198,6 +199,7 @@ function AnimatedRoutes() {
           <Route path="/machine-game" element={<MachineGame />} />
           <Route path="/online-showdown" element={<OnlineShowdown />} />
           <Route path="/profile" element={user.isGuest ? <Navigate to="/menu" replace /> : <Profile />} />
+          <Route path="/admin/users" element={!import.meta.env.DEV || user.isGuest || user.username?.toLowerCase() !== "eli1045" ? <Navigate to="/menu" replace /> : <AdminUsers />} />
           <Route path="/profile/edit" element={user.isGuest ? <Navigate to="/menu" replace /> : <EditProfile />} />
           <Route path="/instructions" element={<Instructions />} />
           <Route path="/settings" element={<Settings />} />

@@ -101,6 +101,37 @@ const getActiveSession = (username) => {
   return session;
 };
 
+const requireLocalAdmin = (req, res, next) => {
+  if (process.env.NODE_ENV === "production") return res.sendStatus(404);
+  const username = String(req.get("x-yaniv-username") || "").trim();
+  const session = getActiveSession(username);
+  if (username.toLowerCase() !== "eli1045") return res.sendStatus(403);
+  if (!session || session.token !== String(req.get("x-yaniv-session") || "")) return res.sendStatus(401);
+  session.lastSeen = Date.now();
+  next();
+};
+
+app.get("/admin/users", requireLocalAdmin, (_req, res) => {
+  db.all(`SELECT id, identityNumber, firstName, lastName, username, birthDate, email, phone, profileImage, createdAt FROM users ORDER BY id`, [], (err, users) => {
+    if (err) return res.status(500).json({ message: "לא ניתן לטעון משתמשים" });
+    res.set("Cache-Control", "no-store").json({ users });
+  });
+});
+
+app.patch("/admin/users/:id/password", requireLocalAdmin, (req, res) => {
+  const id = Number(req.params.id);
+  const password = String(req.body?.password || "").trim();
+  if (!Number.isInteger(id) || id < 1 || password.length < 4) return res.status(400).json({ message: "נא לבחור סיסמה בת ארבעה תווים לפחות" });
+  db.run("UPDATE users SET password = ? WHERE id = ?", [hashPassword(password), id], function (err) {
+    if (err) return res.status(500).json({ message: "לא ניתן לאפס סיסמה" });
+    if (!this.changes) return res.status(404).json({ message: "המשתמש לא נמצא" });
+    db.get("SELECT username FROM users WHERE id = ?", [id], (_selectErr, user) => {
+      if (user?.username) activeSessions.delete(user.username);
+      res.json({ message: "הסיסמה עודכנה ונשמרה בצורה מוצפנת" });
+    });
+  });
+});
+
 app.post("/auth/heartbeat", (req, res) => {
   const username = String(req.body?.username || "").trim();
   const sessionToken = String(req.body?.sessionToken || "");

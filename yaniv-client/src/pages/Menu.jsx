@@ -240,6 +240,10 @@ function Menu() {
             </button>
           </div>
 
+          {import.meta.env.DEV && !user.isGuest && user.username?.toLowerCase() === "eli1045" && (
+            <button style={adminUsersButton} onClick={() => navigate("/admin/users")}>ניהול משתמשים</button>
+          )}
+
           {matchmakingStatus && (
             <div style={matchmakingBox}>{matchmakingStatus}</div>
           )}
@@ -359,6 +363,8 @@ const buttonStack = {
   display: "grid",
   gap: "14px",
 };
+
+const adminUsersButton = { border: "1px solid #777", borderRadius: "9px", background: "#222", color: "white", padding: "9px 15px", cursor: "pointer" };
 
 const baseBtn = {
   height: "58px",

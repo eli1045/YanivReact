@@ -7,6 +7,9 @@ services:
     buildCommand: npm ci
     startCommand: npm start
     healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
 
   - type: web
     runtime: static
