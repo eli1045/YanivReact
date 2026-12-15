@@ -11,7 +11,6 @@ services:
   - type: web
     runtime: static
     name: yanivreact-test
-    plan: free
     rootDir: yaniv-client
     buildCommand: npm ci && npm run build
     staticPublishPath: dist
