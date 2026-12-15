@@ -1,4 +1,5 @@
 import { useNavigate } from "react-router-dom";
+import BackButton from "../components/BackButton";
 
 function Instructions() {
   const navigate = useNavigate();
@@ -7,9 +8,7 @@ function Instructions() {
     <div style={page}>
       <main style={stage}>
         <header style={header}>
-          <button style={backBtn} onClick={() => navigate("/menu")}>
-            חזרה
-          </button>
+          <BackButton onClick={() => navigate("/menu")} label="חזרה לתפריט" />
           <h1 style={title}>הוראות המשחק</h1>
           <span style={spacer} />
         </header>
@@ -128,17 +127,6 @@ const ruleText = {
   color: "#eeeeee",
   fontSize: "16px",
   lineHeight: 1.55,
-};
-
-const backBtn = {
-  width: "105px",
-  height: "42px",
-  borderRadius: "10px",
-  border: "1px solid #ffffff",
-  background: "#50505f",
-  color: "white",
-  fontWeight: "bold",
-  cursor: "pointer",
 };
 
 export default Instructions;

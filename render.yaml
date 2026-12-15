@@ -1,0 +1,24 @@
+services:
+  - type: web
+    runtime: node
+    name: yanivreact-test-api
+    plan: free
+    rootDir: yaniv-server
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /health
+
+  - type: web
+    runtime: static
+    name: yanivreact-test
+    plan: free
+    rootDir: yaniv-client
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: VITE_API_URL
+        value: https://yanivreact-test-api.onrender.com
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html

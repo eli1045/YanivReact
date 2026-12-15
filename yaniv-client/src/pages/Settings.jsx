@@ -1,41 +1,26 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
-
-const SETTINGS_KEY = "yanivSettings";
-const SETTINGS_EVENT = "yanivSettingsChanged";
-
-const readSettings = () => {
-  try {
-    return {
-      music: "classic",
-      muted: false,
-      sfx: true,
-      ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}"),
-    };
-  } catch {
-    return {
-      music: "classic",
-      muted: false,
-      sfx: true,
-    };
-  }
-};
+import { useAuth } from "../hooks/useAuth";
+import { getAudioSettingsKey, readAudioSettings, SETTINGS_EVENT } from "../utils/audioSettings";
+import { useLocation, useNavigate } from "react-router-dom";
+import BackButton from "../components/BackButton";
 
 function Settings() {
+  const location = useLocation();
   const navigate = useNavigate();
-  const [settings, setSettings] = useState(readSettings);
+  const { user } = useAuth();
+  const settingsKey = getAudioSettingsKey(user);
+  const [settingsState, setSettingsState] = useState(() => ({
+    key: settingsKey,
+    value: readAudioSettings(settingsKey),
+  }));
+  const settings = settingsState.key === settingsKey
+    ? settingsState.value
+    : readAudioSettings(settingsKey);
 
   const updateSettings = (nextSettings) => {
-    setSettings(nextSettings);
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(nextSettings));
-    window.dispatchEvent(new Event(SETTINGS_EVENT));
-  };
-
-  const chooseMusic = (music) => {
-    updateSettings({
-      ...settings,
-      music,
-    });
+    setSettingsState({ key: settingsKey, value: nextSettings });
+    localStorage.setItem(settingsKey, JSON.stringify(nextSettings));
+    window.dispatchEvent(new CustomEvent(SETTINGS_EVENT, { detail: { key: settingsKey } }));
   };
 
   const toggle = (key) => {
@@ -49,36 +34,60 @@ function Settings() {
     <div style={page}>
       <main style={stage}>
         <header style={header}>
-          <button style={backBtn} onClick={() => navigate("/menu")}>
-            חזרה
-          </button>
+          <BackButton
+            onClick={() =>
+              navigate(location.state?.returnTo || "/menu", {
+                state: location.state?.returnState,
+              })
+            }
+            label={location.state?.returnTo?.startsWith("/online-showdown") ? "חזרה למשחק" : "חזרה לתפריט"}
+          />
           <h1 style={title}>הגדרות</h1>
-          <button style={saveBtn} onClick={() => navigate("/menu")}>
-            שמור
-          </button>
+          <div aria-hidden="true" />
         </header>
 
         <section style={panel}>
-          <SettingRow title="מוזיקת רקע">
-            <div style={optionsGrid}>
-              <Choice active={settings.music === "classic"} onClick={() => chooseMusic("classic")}>
-                קלאסי
-              </Choice>
-              <Choice active={settings.music === "quiet"} onClick={() => chooseMusic("quiet")}>
-                רגוע
-              </Choice>
-              <Choice active={settings.music === "none"} onClick={() => chooseMusic("none")}>
-                ללא
-              </Choice>
+          <SettingRow title="השתקת מוזיקת רקע">
+            <Toggle
+              active={!settings.mutedMusic}
+              icon="music"
+              onClick={() => toggle("mutedMusic")}
+              title={settings.mutedMusic ? "מוזיקת הרקע מושתקת" : "מוזיקת הרקע פעילה"}
+            />
+          </SettingRow>
+
+          <SettingRow title="השתקת צלילי משחק">
+            <Toggle
+              active={settings.sfx}
+              icon="sound"
+              onClick={() => toggle("sfx")}
+              title={settings.sfx ? "צלילי המשחק פעילים" : "צלילי המשחק מושתקים"}
+            />
+          </SettingRow>
+
+          <SettingRow title="רטט במשחק" hint="רטט קצר בפעולות במשחק, במכשירים שתומכים בכך.">
+            <Toggle
+              active={settings.vibration}
+              icon="vibration"
+              onClick={() => toggle("vibration")}
+              title={settings.vibration ? "רטט מופעל" : "רטט כבוי"}
+            />
+          </SettingRow>
+
+          <SettingRow title="בהירות המשחק" hint={`${settings.brightness}%`}>
+            <div style={brightnessControl}>
+              <SettingIcon name="brightness" muted={false} />
+              <input
+                type="range"
+                min="70"
+                max="120"
+                step="5"
+                value={settings.brightness}
+                onChange={(event) => updateSettings({ ...settings, brightness: Number(event.target.value) })}
+                style={brightnessRange}
+                aria-label="בהירות המשחק"
+              />
             </div>
-          </SettingRow>
-
-          <SettingRow title="השתקה" hint="מכבה מוזיקה וצלילים במשחק.">
-            <Toggle on={settings.muted} onClick={() => toggle("muted")} />
-          </SettingRow>
-
-          <SettingRow title="צלילי משחק" hint="צלילי קלפים, כפתורים וסיום סיבוב.">
-            <Toggle on={settings.sfx !== false} onClick={() => toggle("sfx")} />
           </SettingRow>
         </section>
       </main>
@@ -98,19 +107,76 @@ function SettingRow({ title, hint, children }) {
   );
 }
 
-function Choice({ active, onClick, children }) {
+function Toggle({ active, icon, onClick, title }) {
   return (
-    <button style={{ ...choiceBtn, ...(active ? choiceActive : {}) }} onClick={onClick}>
-      {children}
+    <button
+      type="button"
+      style={{ ...iconToggle, ...(active ? iconToggleActive : {}) }}
+      onClick={onClick}
+      title={title}
+      aria-label={title}
+      aria-pressed={active}
+    >
+      <SettingIcon name={icon} muted={!active} />
     </button>
   );
 }
 
-function Toggle({ on, onClick }) {
+function SettingIcon({ name, muted }) {
   return (
-    <button style={toggleTrack} onClick={onClick} title={on ? "פעיל" : "כבוי"}>
-      <span style={{ ...toggleKnob, ...(on ? toggleKnobOn : {}) }} />
-    </button>
+    <svg
+      viewBox="0 0 24 24"
+      width="25"
+      height="25"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {name === "music" && (
+        <>
+          <path d="M9 18V5l12-2v13" />
+          <circle cx="6" cy="18" r="3" />
+          <circle cx="18" cy="16" r="3" />
+          {muted && <path d="m4 4 16 16" />}
+        </>
+      )}
+      {name === "sound" && (
+        <>
+          <path d="M11 5 6 9H3v6h3l5 4V5Z" />
+          {muted ? (
+            <path d="m16 9 5 6m0-6-5 6" />
+          ) : (
+            <>
+              <path d="M15 9a5 5 0 0 1 0 6" />
+              <path d="M18 6a9 9 0 0 1 0 12" />
+            </>
+          )}
+        </>
+      )}
+      {name === "vibration" && (
+        <>
+          <rect x="7" y="3" width="10" height="18" rx="2" />
+          <path d="M11 17h2" />
+          {muted ? (
+            <path d="m4 4 16 16" />
+          ) : (
+            <>
+              <path d="M4 8v8" />
+              <path d="M20 8v8" />
+            </>
+          )}
+        </>
+      )}
+      {name === "brightness" && (
+        <>
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" />
+        </>
+      )}
+    </svg>
   );
 }
 
@@ -183,71 +249,45 @@ const hintStyle = {
 };
 
 const rowControl = {
-  minWidth: "180px",
+  display: "flex",
+  justifyContent: "flex-start",
+  width: "min(220px, 42vw)",
 };
 
-const optionsGrid = {
+const brightnessControl = {
+  display: "flex",
+  alignItems: "center",
+  gap: "10px",
+  width: "100%",
+  color: "#facc15",
+};
+
+const brightnessRange = {
+  flex: 1,
+  minWidth: 0,
+  accentColor: "#00aaff",
+  cursor: "pointer",
+};
+
+const iconToggle = {
+  width: "52px",
+  height: "46px",
+  borderRadius: "11px",
+  border: "1px solid #777780",
+  background: "#303037",
+  color: "#dedee5",
+  padding: 0,
   display: "grid",
-  gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-  gap: "8px",
-};
-
-const choiceBtn = {
-  height: "38px",
-  borderRadius: "10px",
-  border: "1px solid #9a9a9a",
-  background: "#2d2d35",
-  color: "white",
-  fontWeight: "bold",
+  placeItems: "center",
   cursor: "pointer",
+  transition: "background 0.16s ease, color 0.16s ease, border-color 0.16s ease",
 };
 
-const choiceActive = {
-  background: "#00aaff",
-  borderColor: "#ffffff",
+const iconToggleActive = {
+  background: "#123d58",
+  borderColor: "#42b8f5",
+  color: "#7dd3fc",
 };
 
-const toggleTrack = {
-  width: "74px",
-  height: "38px",
-  borderRadius: "999px",
-  border: "2px solid #8a8a8a",
-  background: "#37373d",
-  padding: "3px",
-  cursor: "pointer",
-};
-
-const toggleKnob = {
-  display: "block",
-  width: "28px",
-  height: "28px",
-  borderRadius: "50%",
-  background: "#c85050",
-  transition: "transform 0.16s ease",
-};
-
-const toggleKnobOn = {
-  background: "#3cdc96",
-  transform: "translateX(-32px)",
-};
-
-const baseTopBtn = {
-  height: "42px",
-  borderRadius: "10px",
-  border: "1px solid #ffffff",
-  color: "white",
-  fontWeight: "bold",
-  cursor: "pointer",
-};
-
-const backBtn = {
-  ...baseTopBtn,
-  background: "#50505f",
-};
-
-const saveBtn = {
-  ...baseTopBtn,
-  background: "#008cff",
-};
 
 export default Settings;

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import BackButton from "../components/BackButton";
 import { useAuth } from "../hooks/useAuth";
-import { API_BASE_URL } from "../services/api";
 
 const TOURNAMENT_RESULT_KEY = "yanivTournamentMatchResult";
 
@@ -22,76 +22,16 @@ const readFinalResult = () => {
 function Tournament() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const [message, setMessage] = useState("מכינים שידוך טורניר...");
-  const [waitingPlayers, setWaitingPlayers] = useState(1);
-  const [neededPlayers, setNeededPlayers] = useState(4);
-  const [isMatching, setIsMatching] = useState(false);
   const [finalResult, setFinalResult] = useState(readFinalResult);
 
-  const requestTournamentMatch = useCallback(async () => {
-    if (user.isGuest || finalResult) return;
-
-    setIsMatching(true);
-
-    try {
-      const response = await fetch(`${API_BASE_URL}/matchmaking/tournament`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ username: user.username }),
-      });
-      const data = await response.json();
-
-      if (!response.ok) {
-        setMessage(data.message || "לא הצלחנו להיכנס לטורניר");
-        setIsMatching(false);
-        return;
-      }
-
-      if (data.room?.code) {
-        const params = new URLSearchParams({
-          room: data.room.code,
-          tournamentId: data.room.tournamentId,
-          stage: data.room.tournamentStage,
-          match: String(data.room.tournamentMatchIndex),
-        });
-
-        navigate(`/online-showdown?${params.toString()}`, { replace: true });
-        return;
-      }
-
-      setWaitingPlayers(data.waitingPlayers || 1);
-      setNeededPlayers(data.neededPlayers || 4);
-      setMessage("מחכים לשחקנים נוספים...");
-    } catch {
-      setMessage("אין חיבור לשרת כרגע");
-      setIsMatching(false);
-    }
-  }, [finalResult, navigate, user.isGuest, user.username]);
-
   useEffect(() => {
-    if (finalResult) {
-      localStorage.removeItem(TOURNAMENT_RESULT_KEY);
-      return undefined;
-    }
+    if (finalResult) localStorage.removeItem(TOURNAMENT_RESULT_KEY);
+  }, [finalResult]);
 
-    if (user.isGuest) return undefined;
-
-    const firstRun = setTimeout(requestTournamentMatch, 0);
-    const interval = setInterval(requestTournamentMatch, 2500);
-
-    return () => {
-      clearTimeout(firstRun);
-      clearInterval(interval);
-    };
-  }, [finalResult, requestTournamentMatch, user.isGuest]);
-
-  const resetTournament = () => {
+  const startNewTournament = () => {
+    localStorage.removeItem(TOURNAMENT_RESULT_KEY);
     setFinalResult(null);
-    setMessage("מכינים שידוך טורניר...");
-    setWaitingPlayers(1);
-    setNeededPlayers(4);
+    navigate("/menu");
   };
 
   if (user.isGuest) {
@@ -99,9 +39,7 @@ function Tournament() {
       <div style={page}>
         <main style={stage}>
           <header style={header}>
-            <button style={backBtn} onClick={() => navigate("/menu")}>
-              חזרה
-            </button>
+            <BackButton onClick={() => navigate("/menu")} label="חזרה לתפריט" />
             <h1 style={title}>Online Tournament</h1>
             <span />
           </header>
@@ -122,9 +60,7 @@ function Tournament() {
     <div style={page}>
       <main style={stage}>
         <header style={header}>
-          <button style={backBtn} onClick={() => navigate("/menu")}>
-            חזרה
-          </button>
+          <BackButton onClick={() => navigate("/menu")} label="חזרה לתפריט" />
           <h1 style={title}>Online Tournament</h1>
           <span />
         </header>
@@ -139,41 +75,19 @@ function Tournament() {
                 <span>אלוף הטורניר</span>
                 <strong>{finalResult.winner}</strong>
               </div>
-              <button style={primaryBtn} onClick={resetTournament}>
+              <button style={primaryBtn} onClick={startNewTournament}>
                 טורניר חדש
               </button>
             </>
           ) : (
             <>
-              <h2 style={sectionTitle}>שידוך אוטומטי</h2>
+              <h2 style={sectionTitle}>מבנה הטורניר</h2>
               <p style={hint}>
-                מחכים לארבעה שחקנים. ברגע שהשיבוץ מוכן תעברו ישר לחצי הגמר.
+                ארבעה שחקנים מתחלקים לשני חצאי גמר. שני המנצחים נפגשים בחדר הגמר.
               </p>
-
-              <div style={progressWrap}>
-                {Array.from({ length: neededPlayers }).map((_, index) => (
-                  <span
-                    key={index}
-                    style={{
-                      ...progressDot,
-                      ...(index < waitingPlayers ? progressDotActive : {}),
-                    }}
-                  />
-                ))}
-              </div>
-
-              <div style={statusBox}>
-                <strong>{message}</strong>
-                <span>
-                  {Math.min(waitingPlayers, neededPlayers)}/{neededPlayers} שחקנים
-                </span>
-              </div>
-
-              {!isMatching && (
-                <button style={primaryBtn} onClick={requestTournamentMatch}>
-                  נסה שוב
-                </button>
-              )}
+              <button style={primaryBtn} onClick={() => navigate("/menu")}>
+                חזרה לתפריט
+              </button>
             </>
           )}
         </section>
@@ -218,16 +132,6 @@ const title = {
   letterSpacing: 0,
 };
 
-const backBtn = {
-  height: "42px",
-  borderRadius: "10px",
-  border: "1px solid #ffffff",
-  background: "#50505f",
-  color: "white",
-  fontWeight: "bold",
-  cursor: "pointer",
-};
-
 const panel = {
   alignSelf: "center",
   justifySelf: "center",
@@ -265,40 +169,6 @@ const hint = {
   color: "#e2e8f0",
   fontSize: "17px",
   lineHeight: 1.55,
-};
-
-const progressWrap = {
-  display: "flex",
-  justifyContent: "center",
-  gap: "10px",
-};
-
-const progressDot = {
-  width: "18px",
-  height: "18px",
-  borderRadius: "50%",
-  background: "#35353c",
-  border: "1px solid #6b7280",
-};
-
-const progressDotActive = {
-  background: "#32b478",
-  borderColor: "#86efac",
-  boxShadow: "0 0 0 4px rgba(50,180,120,0.18)",
-};
-
-const statusBox = {
-  width: "min(360px, 100%)",
-  minHeight: "66px",
-  display: "grid",
-  placeItems: "center",
-  gap: "5px",
-  padding: "12px",
-  borderRadius: "10px",
-  background: "#2b2719",
-  border: "1px solid #8c7a22",
-  color: "#fef3c7",
-  boxSizing: "border-box",
 };
 
 const winnerBox = {

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import BackButton from "../components/BackButton";
 import { API_BASE_URL } from "../services/api";
 import { useAuth } from "../hooks/useAuth";
 import defaultProfileImage from "../assets/default_profile.jpg";
@@ -48,9 +49,7 @@ function Profile() {
     <div style={page}>
       <main style={shell}>
         <header style={header}>
-          <button style={backBtn} onClick={() => navigate("/menu")}>
-            חזרה
-          </button>
+          <BackButton onClick={() => navigate("/menu")} label="חזרה לתפריט" />
 
           <div style={headerCenter}>
             <h1 style={title}>הפרופיל שלי</h1>

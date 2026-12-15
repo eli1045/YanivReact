@@ -1,6 +1,7 @@
 const express = require("express");
 const cors = require("cors");
 const path = require("path");
+const { randomUUID } = require("crypto");
 const sqlite3 = require("sqlite3").verbose();
 const {
   hashPassword,
@@ -10,14 +11,17 @@ const {
 
 const app = express();
 const PORT = process.env.PORT || 5050;
+const SERVER_INSTANCE_ID = randomUUID();
 const rooms = new Map();
 const tournamentQueue = [];
 const tournamentSessions = new Map();
+const activeSessions = new Map();
+const SESSION_TIMEOUT_MS = 90_000;
 const SUITS = ["♠", "♥", "♦", "♣"];
 const RANKS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
 const YANIV_LIMIT = 7;
 const ASSAF_PENALTY = 30;
-const MAX_SCORE = 50;
+const MAX_SCORE = 100;
 
 app.use(cors());
 app.use(express.json({ limit: "3mb" }));
@@ -80,6 +84,46 @@ db.run(`
 
 app.get("/", (req, res) => {
   res.send("Yaniv server is running");
+});
+
+app.get("/health", (req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.json({ instanceId: SERVER_INSTANCE_ID });
+});
+
+const getActiveSession = (username) => {
+  const session = activeSessions.get(username);
+  if (!session) return null;
+  if (Date.now() - session.lastSeen > SESSION_TIMEOUT_MS) {
+    activeSessions.delete(username);
+    return null;
+  }
+  return session;
+};
+
+app.post("/auth/heartbeat", (req, res) => {
+  const username = String(req.body?.username || "").trim();
+  const sessionToken = String(req.body?.sessionToken || "");
+  const session = getActiveSession(username);
+
+  if (!session || session.token !== sessionToken) {
+    return res.status(401).json({ message: "ההתחברות אינה פעילה" });
+  }
+
+  session.lastSeen = Date.now();
+  res.json({ active: true });
+});
+
+app.post("/auth/logout", (req, res) => {
+  const username = String(req.body?.username || "").trim();
+  const sessionToken = String(req.body?.sessionToken || "");
+  const session = activeSessions.get(username);
+
+  if (session && session.token === sessionToken) {
+    activeSessions.delete(username);
+  }
+
+  res.status(204).end();
 });
 
 const createRoomCode = () => {
@@ -268,41 +312,40 @@ const sortCards = (cards) => {
 
 const isSameRankDrop = (cards) => {
   if (cards.length < 2 || cards.length > 4) return false;
+  if (cards.some((card) => card.rank === 0)) return false;
 
+  const firstRank = cards[0].rank;
+  return cards.every((card) => card.rank === firstRank);
+};
+
+const getRunStartRank = (cards) => {
   const regularCards = cards.filter((card) => card.rank !== 0);
-  if (regularCards.length === 0) return true;
+  if (regularCards.length === 0) return null;
 
-  const firstRank = regularCards[0].rank;
-  return regularCards.every((card) => card.rank === firstRank);
+  const lowestRank = Math.min(...regularCards.map((card) => card.rank));
+  const highestRank = Math.max(...regularCards.map((card) => card.rank));
+  const minimumStart = Math.max(1, highestRank - cards.length + 1);
+  const maximumStart = Math.min(lowestRank, 14 - cards.length);
+
+  return minimumStart <= maximumStart ? maximumStart : null;
 };
 
 const isRunDrop = (cards) => {
   if (cards.length < 3) return false;
 
-  const jokers = cards.filter((card) => card.rank === 0);
   const regularCards = cards.filter((card) => card.rank !== 0);
-
   if (regularCards.length === 0) return false;
 
   const firstSuit = regularCards[0].suit;
   const sameSuit = regularCards.every((card) => card.suit === firstSuit);
-
   if (!sameSuit) return false;
 
   const sorted = sortCards(regularCards);
-
   for (let i = 1; i < sorted.length; i++) {
-    if (sorted[i].rank === sorted[i - 1].rank) {
-      return false;
-    }
+    if (sorted[i].rank === sorted[i - 1].rank) return false;
   }
 
-  const gaps = sorted.reduce((total, card, index) => {
-    if (index === 0) return total;
-    return total + card.rank - sorted[index - 1].rank - 1;
-  }, 0);
-
-  return gaps <= jokers.length;
+  return getRunStartRank(cards) !== null;
 };
 
 const isValidDrop = (cards) => {
@@ -315,7 +358,21 @@ const isValidDrop = (cards) => {
 const normalizeDropOrder = (cards) => {
   if (!cards || cards.length <= 1) return cards;
 
-  if (isRunDrop(cards) || isSameRankDrop(cards)) {
+  if (isRunDrop(cards)) {
+    const startRank = getRunStartRank(cards);
+    const regularCards = sortCards(cards.filter((card) => card.rank !== 0));
+    const jokers = cards.filter((card) => card.rank === 0);
+    const orderedCards = [];
+
+    for (let rank = startRank; rank < startRank + cards.length; rank++) {
+      const regularCard = regularCards.find((card) => card.rank === rank);
+      orderedCards.push(regularCard || jokers.shift());
+    }
+
+    return orderedCards;
+  }
+
+  if (isSameRankDrop(cards)) {
     return sortCards(cards);
   }
 
@@ -454,6 +511,7 @@ const serializeRoomForPlayer = (room, username) => {
       opponentCardCount: opponentHand.length,
       deckCount: room.game.deck.length,
       discardPile: room.game.discardPile,
+      lastDropIds: room.game.lastDropIds,
       discardTop: room.game.discardPile.at(-1),
       currentTurn: room.game.currentTurn,
       scores: room.scores || createScoreBoard(room.players),
@@ -527,7 +585,28 @@ app.get("/rooms/:code", (req, res) => {
     return res.status(404).json({ message: "החדר לא נמצא" });
   }
 
+  if (!room.players.includes(String(username || ""))) {
+    return res.status(403).json({ message: "אין לך גישה לחדר הזה" });
+  }
+
   res.json({ room: serializeRoomForPlayer(room, username) });
+});
+
+app.post("/rooms/:code/leave", (req, res) => {
+  const { code } = req.params;
+  const username = String(req.query.username || req.body?.username || "");
+  const room = rooms.get(code.toUpperCase());
+
+  if (!room) {
+    return res.status(404).json({ message: "החדר לא נמצא" });
+  }
+
+  if (!room.players.includes(username)) {
+    return res.status(403).json({ message: "אין לך גישה לחדר הזה" });
+  }
+
+  rooms.delete(room.code);
+  res.json({ message: "יצאת מהחדר" });
 });
 
 app.post("/rooms/:code/new-round", (req, res) => {
@@ -671,15 +750,14 @@ app.post("/matchmaking/showdown", (req, res) => {
     return res.status(400).json({ message: "חסר שם שחקן" });
   }
 
-  const existingRoom = [...rooms.values()].find(
-    (room) =>
+  for (const [roomCode, room] of rooms) {
+    if (
       room.autoMatch &&
-      room.players.includes(username) &&
-      ["waiting", "playing", "roundOver"].includes(room.status)
-  );
-
-  if (existingRoom) {
-    return res.json({ room: serializeRoomForPlayer(existingRoom, username) });
+      room.status === "waiting" &&
+      room.players.includes(username)
+    ) {
+      rooms.delete(roomCode);
+    }
   }
 
   const waitingRoom = [...rooms.values()].find(
@@ -1211,6 +1289,18 @@ app.post("/login", (req, res) => {
         return res.status(401).json({ message: "שם משתמש או סיסמה שגויים" });
       }
 
+      if (getActiveSession(user.username)) {
+        return res.status(409).json({
+          message: "המשתמש הזה כבר מחובר כרגע ממכשיר או מחלון אחר",
+        });
+      }
+
+      const sessionToken = randomUUID();
+      activeSessions.set(user.username, {
+        token: sessionToken,
+        lastSeen: Date.now(),
+      });
+
       if (!isHashedPassword(user.password)) {
         db.run("UPDATE users SET password = ? WHERE id = ?", [
           hashPassword(password),
@@ -1223,14 +1313,15 @@ app.post("/login", (req, res) => {
       res.json({
         message: "התחברת בהצלחה",
         user: safeUser,
+        sessionToken,
       });
     }
   );
 });
 
 if (require.main === module) {
-  app.listen(PORT, () => {
-    console.log(`Yaniv server running on http://localhost:${PORT}`);
+  app.listen(PORT, "0.0.0.0", () => {
+    console.log(`Yaniv server running on port ${PORT}`);
   });
 }
 

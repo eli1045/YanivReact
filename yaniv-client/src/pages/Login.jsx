@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import BackButton from "../components/BackButton";
 import { useAuth } from "../hooks/useAuth";
 import { API_BASE_URL } from "../services/api";
 
@@ -45,6 +46,7 @@ function Login() {
       setUser({
         username: data.user.username,
         isGuest: false,
+        sessionToken: data.sessionToken,
         id: data.user.id,
         identityNumber: data.user.identityNumber,
         firstName: data.user.firstName,
@@ -56,8 +58,9 @@ function Login() {
       });
 
       navigate("/menu");
-    } catch {
-      setMessage("שגיאה בחיבור לשרת");
+    } catch (error) {
+      console.error("Login request failed:", error);
+      setMessage(`שגיאה בחיבור לשרת${error?.message ? `: ${error.message}` : ""}`);
     } finally {
       setIsSubmitting(false);
     }
@@ -66,15 +69,6 @@ function Login() {
   const handleSubmit = (event) => {
     event.preventDefault();
     login();
-  };
-
-  const guestLogin = () => {
-    setUser({
-      username: "Guest",
-      isGuest: true,
-    });
-
-    navigate("/menu");
   };
 
   return (
@@ -119,17 +113,11 @@ function Login() {
 
         {message && <div style={messageBox}>{message}</div>}
 
-        <button style={guestBtn} type="button" onClick={guestLogin}>
-          כניסה כאורח
-        </button>
-
         <button style={linkBtn} type="button" onClick={() => navigate("/signup")}>
           מעבר להרשמה
         </button>
 
-        <button style={backBtn} type="button" onClick={() => navigate("/")}>
-          חזרה
-        </button>
+        <BackButton onClick={() => navigate("/")} label="חזרה למסך הראשי" />
       </form>
     </div>
   );
@@ -242,28 +230,12 @@ const messageBox = {
   textAlign: "center",
 };
 
-const guestBtn = {
-  ...baseBtn,
-  background: "#666666",
-};
-
 const linkBtn = {
   border: "none",
   background: "transparent",
   color: "#38bdf8",
   fontSize: "16px",
   cursor: "pointer",
-};
-
-const backBtn = {
-  width: "96px",
-  height: "38px",
-  borderRadius: "10px",
-  border: "1px solid #ffffff",
-  background: "#782828",
-  color: "white",
-  cursor: "pointer",
-  justifySelf: "start",
 };
 
 export default Login;

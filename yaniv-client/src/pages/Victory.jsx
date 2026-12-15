@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
+import BackButton from "../components/BackButton";
 
 const VICTORY_RESULT_KEY = "yanivVictoryResult";
 
@@ -21,9 +22,7 @@ function Victory() {
         <main style={panel}>
           <h1 style={title}>YANIV</h1>
           <p style={subtitle}>אין תוצאת משחק להצגה</p>
-          <button style={primaryBtn} onClick={() => navigate("/menu")}>
-            חזרה לתפריט
-          </button>
+          <BackButton onClick={() => navigate("/menu")} label="חזרה לתפריט" />
         </main>
       </div>
     );
@@ -32,7 +31,9 @@ function Victory() {
   const playerWon = result.winner === result.playerName;
   const isTournament = result.mode === "tournament";
   const heading = isTournament
-    ? "אלוף הטורניר"
+    ? playerWon
+      ? "אלוף הטורניר"
+      : "הטורניר הסתיים"
     : playerWon
       ? "ניצחון!"
       : "המשחק הסתיים";
@@ -42,7 +43,7 @@ function Victory() {
       ? "/machine-game?auto=1"
       : result.mode === "online"
         ? "/online-showdown"
-        : "/tournament";
+        : "/menu";
 
   return (
     <div style={page}>
@@ -72,9 +73,7 @@ function Victory() {
           <button style={primaryBtn} onClick={() => navigate(playAgainPath)}>
             {isTournament ? "טורניר חדש" : "משחק חדש"}
           </button>
-          <button style={secondaryBtn} onClick={() => navigate(result.returnPath || "/menu")}>
-            חזרה לתפריט
-          </button>
+          <BackButton onClick={() => navigate(result.returnPath || "/menu")} label="חזרה לתפריט" />
         </div>
       </main>
     </div>
@@ -175,11 +174,6 @@ const primaryBtn = {
   color: "white",
   fontWeight: "bold",
   cursor: "pointer",
-};
-
-const secondaryBtn = {
-  ...primaryBtn,
-  background: "#50505f",
 };
 
 export default Victory;

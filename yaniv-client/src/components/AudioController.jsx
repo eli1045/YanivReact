@@ -1,35 +1,31 @@
 import { useEffect, useRef, useState } from "react";
-
-const SETTINGS_KEY = "yanivSettings";
-const SETTINGS_EVENT = "yanivSettingsChanged";
-
-const DEFAULT_SETTINGS = {
-  music: "classic",
-  muted: false,
-  sfx: true,
-};
-
-const readSettings = () => {
-  try {
-    return {
-      ...DEFAULT_SETTINGS,
-      ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}"),
-    };
-  } catch {
-    return DEFAULT_SETTINGS;
-  }
-};
+import { useAuth } from "../hooks/useAuth";
+import { getAudioSettingsKey, readAudioSettings, SETTINGS_EVENT } from "../utils/audioSettings";
 
 function AudioController() {
-  const [settings, setSettings] = useState(readSettings);
+  const { user } = useAuth();
+  const settingsKey = getAudioSettingsKey(user);
+  const [settingsState, setSettingsState] = useState(() => ({
+    key: settingsKey,
+    value: readAudioSettings(settingsKey),
+  }));
+  const settings = settingsState.key === settingsKey
+    ? settingsState.value
+    : readAudioSettings(settingsKey);
   const audioRef = useRef(null);
   const musicTimerRef = useRef(null);
   const unlockedRef = useRef(false);
   const noteIndexRef = useRef(0);
 
   useEffect(() => {
-    const syncSettings = () => {
-      setSettings(readSettings());
+    const loadSettings = () => ({
+      key: settingsKey,
+      value: readAudioSettings(settingsKey),
+    });
+    const syncSettings = (event) => {
+      if (event.type === "storage" && event.key !== settingsKey) return;
+      if (event.detail?.key && event.detail.key !== settingsKey) return;
+      setSettingsState(loadSettings());
     };
 
     window.addEventListener(SETTINGS_EVENT, syncSettings);
@@ -39,7 +35,7 @@ function AudioController() {
       window.removeEventListener(SETTINGS_EVENT, syncSettings);
       window.removeEventListener("storage", syncSettings);
     };
-  }, []);
+  }, [settingsKey]);
 
   useEffect(() => {
     const unlockAudio = () => {
@@ -58,22 +54,25 @@ function AudioController() {
       window.removeEventListener("pointerdown", unlockAudio);
       window.removeEventListener("keydown", unlockAudio);
     };
-  }, [settings]);
+  }, [settings.mutedMusic]);
 
   useEffect(() => {
     if (!unlockedRef.current) return;
 
     startMusic(audioRef, musicTimerRef, noteIndexRef, settings);
-  }, [settings]);
+  }, [settings.mutedMusic]);
 
   useEffect(() => {
     const playButtonSound = (event) => {
       const target = event.target;
 
       if (!(target instanceof Element)) return;
-      if (!target.closest("button")) return;
-      if (settings.muted || settings.sfx === false) return;
 
+      if (target.closest("[data-game-vibrate]") && settings.vibration && typeof navigator.vibrate === "function") {
+        navigator.vibrate(18);
+      }
+
+      if (!target.closest("button") || settings.sfx === false) return;
       playTone(audioRef, 660, 0.045, 0.035, "triangle");
     };
 
@@ -82,7 +81,7 @@ function AudioController() {
     return () => {
       document.removeEventListener("click", playButtonSound);
     };
-  }, [settings]);
+  }, [settings.sfx, settings.vibration]);
 
   useEffect(() => {
     return () => {
@@ -105,15 +104,13 @@ function getAudioContext(audioRef) {
 function startMusic(audioRef, musicTimerRef, noteIndexRef, settings) {
   stopMusic(musicTimerRef);
 
-  if (settings.muted || settings.music === "none") {
+  if (settings.mutedMusic) {
     return;
   }
 
-  const melody = settings.music === "quiet"
-    ? [261.63, 329.63, 392, 329.63]
-    : [392, 493.88, 587.33, 523.25, 493.88, 440];
-  const interval = settings.music === "quiet" ? 1300 : 850;
-  const volume = settings.music === "quiet" ? 0.025 : 0.035;
+  const melody = [392, 493.88, 587.33, 523.25, 493.88, 440];
+  const interval = 850;
+  const volume = 0.035;
 
   const playNextNote = () => {
     const note = melody[noteIndexRef.current % melody.length];

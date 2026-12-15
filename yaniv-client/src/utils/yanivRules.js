@@ -1,4 +1,4 @@
-export const MAX_SCORE = 50;
+export const MAX_SCORE = 100;
 export const YANIV_LIMIT = 7;
 export const ASSAF_PENALTY = 30;
 
@@ -52,41 +52,40 @@ export const sortCards = (cards) => {
 
 export const isSameRankDrop = (cards) => {
   if (cards.length < 2 || cards.length > 4) return false;
+  if (cards.some((card) => card.rank === 0)) return false;
 
+  const firstRank = cards[0].rank;
+  return cards.every((card) => card.rank === firstRank);
+};
+
+const getRunStartRank = (cards) => {
   const regularCards = cards.filter((card) => card.rank !== 0);
-  if (regularCards.length === 0) return true;
+  if (regularCards.length === 0) return null;
 
-  const firstRank = regularCards[0].rank;
-  return regularCards.every((card) => card.rank === firstRank);
+  const lowestRank = Math.min(...regularCards.map((card) => card.rank));
+  const highestRank = Math.max(...regularCards.map((card) => card.rank));
+  const minimumStart = Math.max(1, highestRank - cards.length + 1);
+  const maximumStart = Math.min(lowestRank, 14 - cards.length);
+
+  return minimumStart <= maximumStart ? maximumStart : null;
 };
 
 export const isRunDrop = (cards) => {
   if (cards.length < 3) return false;
 
-  const jokers = cards.filter((card) => card.rank === 0);
   const regularCards = cards.filter((card) => card.rank !== 0);
-
   if (regularCards.length === 0) return false;
 
   const firstSuit = regularCards[0].suit;
   const sameSuit = regularCards.every((card) => card.suit === firstSuit);
-
   if (!sameSuit) return false;
 
   const sorted = sortCards(regularCards);
-
   for (let i = 1; i < sorted.length; i++) {
-    if (sorted[i].rank === sorted[i - 1].rank) {
-      return false;
-    }
+    if (sorted[i].rank === sorted[i - 1].rank) return false;
   }
 
-  const gaps = sorted.reduce((total, card, index) => {
-    if (index === 0) return total;
-    return total + card.rank - sorted[index - 1].rank - 1;
-  }, 0);
-
-  return gaps <= jokers.length;
+  return getRunStartRank(cards) !== null;
 };
 
 export const isValidDrop = (cards) => {
@@ -99,7 +98,21 @@ export const isValidDrop = (cards) => {
 export const normalizeDropOrder = (cards) => {
   if (!cards || cards.length <= 1) return cards;
 
-  if (isRunDrop(cards) || isSameRankDrop(cards)) {
+  if (isRunDrop(cards)) {
+    const startRank = getRunStartRank(cards);
+    const regularCards = sortCards(cards.filter((card) => card.rank !== 0));
+    const jokers = cards.filter((card) => card.rank === 0);
+    const orderedCards = [];
+
+    for (let rank = startRank; rank < startRank + cards.length; rank++) {
+      const regularCard = regularCards.find((card) => card.rank === rank);
+      orderedCards.push(regularCard || jokers.shift());
+    }
+
+    return orderedCards;
+  }
+
+  if (isSameRankDrop(cards)) {
     return sortCards(cards);
   }
 

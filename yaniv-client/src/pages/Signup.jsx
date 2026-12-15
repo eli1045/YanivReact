@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import BackButton from "../components/BackButton";
 import defaultProfileImage from "../assets/default_profile.jpg";
 import { API_BASE_URL } from "../services/api";
 
@@ -40,6 +41,10 @@ function Signup() {
   const [message, setMessage] = useState("");
   const [messageType, setMessageType] = useState("info");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isCameraOpen, setIsCameraOpen] = useState(false);
+  const [cameraError, setCameraError] = useState("");
+  const videoRef = useRef(null);
+  const cameraStreamRef = useRef(null);
 
   const [form, setForm] = useState({
     identityNumber: "",
@@ -60,6 +65,53 @@ function Signup() {
       ...form,
       [field]: value,
     });
+  };
+
+  const stopCamera = () => {
+    cameraStreamRef.current?.getTracks().forEach((track) => track.stop());
+    cameraStreamRef.current = null;
+    setIsCameraOpen(false);
+  };
+
+  useEffect(() => () => {
+    cameraStreamRef.current?.getTracks().forEach((track) => track.stop());
+  }, []);
+
+  const openCamera = async () => {
+    setCameraError("");
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraError("לא ניתן לפתוח מצלמה בדפדפן הזה. אפשר להעלות תמונה מהמכשיר.");
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: "user" },
+      });
+      cameraStreamRef.current = stream;
+      setIsCameraOpen(true);
+      requestAnimationFrame(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.play().catch(() => {});
+        }
+      });
+    } catch {
+      setCameraError("לא הצלחנו לפתוח את המצלמה. בדוק הרשאות מצלמה ונסה שוב.");
+    }
+  };
+
+  const capturePhoto = () => {
+    const video = videoRef.current;
+    if (!video?.videoWidth || !video?.videoHeight) return;
+
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+    updateField("profileImage", canvas.toDataURL("image/jpeg", 0.85));
+    stopCamera();
   };
 
   const handleImageChange = (event) => {
@@ -248,10 +300,16 @@ function Signup() {
               />
             </div>
 
-            <label style={uploadBtn}>
-              {form.profileImage ? "החלפת תמונה" : "העלאת תמונה"}
-              <input style={hiddenInput} type="file" accept="image/*" onChange={handleImageChange} />
-            </label>
+            <div style={photoActions}>
+              <label style={uploadBtn}>
+                {form.profileImage ? "החלפת תמונה" : "העלאת תמונה"}
+                <input style={hiddenInput} type="file" accept="image/*" onChange={handleImageChange} />
+              </label>
+              <button style={cameraBtn} type="button" onClick={openCamera}>
+                📷 צילום תמונה
+              </button>
+            </div>
+            {cameraError && <p style={cameraErrorStyle}>{cameraError}</p>}
             {form.profileImage && (
               <button
                 style={removePhotoBtn}
@@ -274,9 +332,7 @@ function Signup() {
             יש לי משתמש
           </button>
 
-          <button style={backBtn} type="button" onClick={() => navigate("/")}>
-            חזרה
-          </button>
+          <BackButton onClick={() => navigate("/")} label="חזרה למסך הראשי" />
         </div>
 
         {message && (
@@ -290,6 +346,18 @@ function Signup() {
           </div>
         )}
       </form>
+      {isCameraOpen && (
+        <div style={cameraOverlay} role="dialog" aria-modal="true" aria-label="צילום תמונת פרופיל">
+          <div style={cameraDialog}>
+            <h2 style={photoTitle}>צילום תמונת פרופיל</h2>
+            <video ref={videoRef} style={cameraVideo} autoPlay playsInline muted />
+            <div style={photoActions}>
+              <button style={signupBtn} type="button" onClick={capturePhoto}>צלם תמונה</button>
+              <button style={backBtn} type="button" onClick={stopCamera}>ביטול</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -453,6 +521,56 @@ const uploadBtn = {
   display: "grid",
   placeItems: "center",
   cursor: "pointer",
+};
+
+const photoActions = {
+  display: "flex",
+  flexDirection: "column",
+  gap: "9px",
+  width: "100%",
+};
+
+const cameraBtn = {
+  ...uploadBtn,
+  background: "#243447",
+  border: "1px solid #456078",
+};
+
+const cameraErrorStyle = {
+  margin: "0",
+  color: "#fecaca",
+  fontSize: "13px",
+  lineHeight: 1.5,
+};
+
+const cameraOverlay = {
+  position: "fixed",
+  inset: 0,
+  zIndex: 10,
+  background: "rgba(0, 0, 0, 0.82)",
+  display: "grid",
+  placeItems: "center",
+  padding: "20px",
+};
+
+const cameraDialog = {
+  width: "min(520px, 100%)",
+  background: "#252525",
+  border: "1px solid #444",
+  borderRadius: "16px",
+  padding: "20px",
+  display: "flex",
+  flexDirection: "column",
+  alignItems: "center",
+  gap: "14px",
+};
+
+const cameraVideo = {
+  width: "100%",
+  maxHeight: "60vh",
+  background: "#111",
+  borderRadius: "12px",
+  objectFit: "cover",
 };
 
 const removePhotoBtn = {

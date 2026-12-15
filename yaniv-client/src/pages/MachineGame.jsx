@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import BackButton from "../components/BackButton";
+import SettingsButton from "../components/SettingsButton";
 import { useAuth } from "../hooks/useAuth";
 import { useGame } from "../hooks/useGame";
 import { API_BASE_URL } from "../services/api";
 import {
   MAX_SCORE,
   YANIV_LIMIT,
-  chooseDiscardToTake,
   getCardLabel,
   getAllowedDiscardIds,
-  getHandSum,
   isValidDrop,
   sortCards,
 } from "../utils/yanivRules";
@@ -18,6 +18,7 @@ function MachineGame() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { user } = useAuth();
+  const playerDisplayName = user?.isGuest ? "אורח" : user?.username || "אורח";
   const [selectedCards, setSelectedCards] = useState([]);
   const [savedGameKey, setSavedGameKey] = useState("");
   const [saveStatus, setSaveStatus] = useState("");
@@ -63,32 +64,11 @@ function MachineGame() {
     .filter(Boolean);
   const hasSelection = selectedCardObjects.length > 0;
   const hasValidSelection = hasSelection && isValidDrop(selectedCardObjects);
-  const selectedCardsSum = getHandSum(selectedCardObjects);
   const canCallYaniv = currentTurn === "player" && playerSum <= YANIV_LIMIT;
-  const selectedCardBorder = hasValidSelection
-    ? "3px solid #22c55e"
-    : "3px solid #ef4444";
-  const handAfterSelectedDrop = playerHand.filter(
-    (card) => !selectedCards.includes(card.id)
-  );
   const allowedDiscardIds = getAllowedDiscardIds(lastDropIds);
-  const availableDiscardCards = discardPile.filter((card) =>
-    allowedDiscardIds.includes(card.id)
-  );
-  const automaticDiscardCard =
-    hasValidSelection
-      ? chooseDiscardToTake(
-          handAfterSelectedDrop,
-          availableDiscardCards,
-          playerSum
-        )
-      : null;
-  const selectionHint = getSelectionHint({
-    hasSelection,
-    hasValidSelection,
-    automaticDiscardCard,
-  });
-
+  const canDrawFromDeck = currentTurn === "player" && hasValidSelection;
+  const canTakeDiscardCard = (cardId) =>
+    canDrawFromDeck && allowedDiscardIds.includes(cardId);
   const toggleCard = (cardId) => {
     if (currentTurn !== "player") return;
 
@@ -99,46 +79,19 @@ function MachineGame() {
     }
   };
 
-  const playSelectedTurn = useCallback(() => {
-    const discardCardToTake = chooseDiscardToTake(
-      handAfterSelectedDrop,
-      availableDiscardCards,
-      playerSum
-    );
+  const drawFromDeck = useCallback(() => {
+    if (!canDrawFromDeck) return;
 
-    playPlayerTurn(
-      selectedCards,
-      discardCardToTake ? "discard" : "deck",
-      discardCardToTake?.id
-    );
+    playPlayerTurn(selectedCards, "deck");
     setSelectedCards([]);
-  }, [
-    availableDiscardCards,
-    handAfterSelectedDrop,
-    playPlayerTurn,
-    playerSum,
-    selectedCards,
-  ]);
+  }, [canDrawFromDeck, playPlayerTurn, selectedCards]);
 
-  useEffect(() => {
-    if (currentTurn !== "player" || !hasValidSelection) return undefined;
+  const drawFromDiscard = useCallback((cardId) => {
+    if (!canTakeDiscardCard(cardId)) return;
 
-    const timer = setTimeout(() => {
-      playSelectedTurn();
-    }, 850);
-
-    return () => clearTimeout(timer);
-  }, [
-    currentTurn,
-    discardPile,
-    hasValidSelection,
-    lastDropIds,
-    playPlayerTurn,
-    playSelectedTurn,
-    playerHand,
-    playerSum,
-    selectedCards,
-  ]);
+    playPlayerTurn(selectedCards, "discard", cardId);
+    setSelectedCards([]);
+  }, [canTakeDiscardCard, playPlayerTurn, selectedCards]);
 
   useEffect(() => {
     if (currentTurn !== "roundOver") return undefined;
@@ -160,11 +113,6 @@ function MachineGame() {
         return;
       }
 
-      if (event.key === "Enter" && hasValidSelection) {
-        playSelectedTurn();
-        return;
-      }
-
       if (event.key.toLowerCase() === "y" && canCallYaniv) {
         callYaniv();
         setSelectedCards([]);
@@ -174,19 +122,7 @@ function MachineGame() {
     window.addEventListener("keydown", handleKeyDown);
 
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [
-    callYaniv,
-    canCallYaniv,
-    currentTurn,
-    discardPile,
-    hasValidSelection,
-    lastDropIds,
-    playPlayerTurn,
-    playSelectedTurn,
-    playerHand,
-    playerSum,
-    selectedCards,
-  ]);
+  }, [callYaniv, canCallYaniv, currentTurn]);
 
   const visibleDiscardCards = discardPile.filter((card) =>
     lastDropIds.includes(card.id)
@@ -302,31 +238,19 @@ function MachineGame() {
   return (
     <div style={page}>
       <div style={gameNav}>
-        <button style={navBtn} onClick={() => navigate("/menu")}>
-          תפריט
-        </button>
-        <button style={settingsGameBtn} onClick={() => navigate("/settings")}>
-          הגדרות
-        </button>
+        <BackButton onClick={() => navigate("/menu")} label="חזרה לתפריט" />
+        <SettingsButton onClick={() => navigate("/settings")} />
       </div>
 
-      <h1 style={title}>משחק מול מחשב</h1>
+      <h1 style={title}>MachineGame</h1>
 
       <div style={scoreBox}>
         <div style={scoreItem}>
           <div style={scoreLabel}>
-            <span>השחקן</span>
+            <span title={playerDisplayName} style={playerNameLabel}>{playerDisplayName}</span>
             <strong>{playerScore}</strong>
           </div>
-          <div style={scoreTrack}>
-            <div
-              style={{
-                ...scoreFill,
-                width: `${getScoreProgress(playerScore)}%`,
-                background: getScoreColor(playerScore),
-              }}
-            />
-          </div>
+          <ScoreLifeMeter score={playerScore} label={`חיים שנותרו ל${playerDisplayName}`} />
         </div>
 
         <div style={roundBadge}>
@@ -336,30 +260,19 @@ function MachineGame() {
 
         <div style={scoreItem}>
           <div style={scoreLabel}>
-            <span>המחשב</span>
+            <span aria-label="המחשב" title="המחשב" style={robotIcon}>👾</span>
             <strong>{computerScore}</strong>
           </div>
-          <div style={scoreTrack}>
-            <div
-              style={{
-                ...scoreFill,
-                width: `${getScoreProgress(computerScore)}%`,
-                background: getScoreColor(computerScore),
-              }}
-            />
-          </div>
+          <ScoreLifeMeter score={computerScore} label="חיים שנותרו למחשב" />
         </div>
       </div>
 
-      <div style={enemyArea}>
-        <h2>המחשב</h2>
+      <div style={{ ...enemyArea, ...(currentTurn === "computer" ? activePlayerArea : {}) }}>
+        <h2 style={sectionHeading}><span aria-label="המחשב" title="המחשב" style={robotIcon}>👾</span></h2>
 
-        <p style={sumText}>
-          סכום מחשב:{" "}
-          {currentTurn === "roundOver" || currentTurn === "gameOver"
-            ? computerSum
-            : "?"}
-        </p>
+        {(currentTurn === "roundOver" || currentTurn === "gameOver") && (
+          <p style={sumText}>{computerSum}</p>
+        )}
 
         <div style={hand}>
           {sortCards(computerHand).map((card) => {
@@ -371,11 +284,11 @@ function MachineGame() {
                 key={card.id}
                 style={
                   showComputerCards
-                    ? { ...cardFront, color: getCardColor(card) }
+                    ? { ...cardFront, ...getCardFaceStyle(card), color: getCardColor(card) }
                     : cardBack
                 }
               >
-                {showComputerCards ? renderCard(card) : "🂠"}
+                {showComputerCards ? renderCard(card) : <CardBackArtwork />}
               </div>
             );
           })}
@@ -384,22 +297,31 @@ function MachineGame() {
 
       <div style={board}>
         <div style={pileBox}>
-          <h3>קופה</h3>
-
-          <div
+          <h3 aria-hidden="true" style={{ ...pileTitle, visibility: "hidden" }}>
+            זרוקים
+          </h3>
+          <button
+            type="button"
+            aria-label="לקחת קלף מהקופה"
+            title={canDrawFromDeck ? "לחץ למשיכת קלף מהקופה" : "בחר תחילה קלפים חוקיים"}
+            disabled={!canDrawFromDeck}
             style={{
               ...deckCard,
-              opacity: currentTurn === "player" ? 1 : 0.6,
+              padding: 0,
+              font: "inherit",
+              cursor: canDrawFromDeck ? "pointer" : "default",
+              opacity: canDrawFromDeck ? 1 : 0.65,
+              outline: canDrawFromDeck ? "3px solid #22c55e" : "none",
+              outlineOffset: "2px",
             }}
+            onClick={drawFromDeck}
           >
-            🂠
-          </div>
-
-          <p>{deck.length} קלפים</p>
+            <CardBackArtwork />
+          </button>
         </div>
 
         <div style={pileBox}>
-          <h3>זרוקים</h3>
+          <h3 style={pileTitle}>זרוקים</h3>
 
           <div style={discardStack}>
             {discardPile.length === 0 && <div style={emptyCard}>ריק</div>}
@@ -419,26 +341,82 @@ function MachineGame() {
                       zIndex: index + 1,
                     }}
                   >
-                    🂠
+                    <CardBackArtwork />
                   </div>
                 );
               })}
 
             {visibleDiscardCards.map((card, index) => {
               return (
-                <div
+                <button
                   key={card.id}
+                  type="button"
+                  aria-label={`לקחת ${getCardLabel(card)} מהזרוקים`}
+                  title={canTakeDiscardCard(card.id) ? "לחץ לקחת את הקלף מהזרוקים" : "בחר תחילה קלפים חוקיים"}
+                  disabled={!canTakeDiscardCard(card.id)}
                   style={{
                     ...cardFront,
+                    ...getCardFaceStyle(card),
+                    padding: 0,
+                    font: "inherit",
                     color: getCardColor(card),
-                    position: "absolute",
-                    top: `${20 + index * 6}px`,
-                    left: `${48 + index * 14}px`,
-                    transform:
-                      index === visibleDiscardCards.length - 1
-                        ? "rotate(0deg)"
-                        : `rotate(${index % 2 === 0 ? -4 : 4}deg)`,
+                    filter: "none",
+                    boxShadow: cardFront.boxShadow,
+                    position: "relative",
+                    flex: "0 1 auto",
+                    width: cardFront.width,
+                    minWidth: 0,
+                    maxWidth: cardFront.width,
+                    margin: 0,
+                    top: "auto",
+                    left: "auto",
+                    transform: "none",
                     zIndex: index + 10,
+                    cursor: canTakeDiscardCard(card.id) ? "pointer" : "default",
+                    outline: canTakeDiscardCard(card.id) ? "3px solid #22c55e" : "none",
+                    outlineOffset: "2px",
+                    opacity: 1,
+                  }}
+                  onClick={() => drawFromDiscard(card.id)}
+                >
+                  {renderCard(card)}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+      </div>
+
+      <div style={{ ...playerArea, ...(currentTurn === "player" ? activePlayerArea : {}) }}>
+        <h2 style={sectionHeading}>{playerDisplayName}</h2>
+
+        <div style={handAndYaniv}>
+          <div style={hand}>
+            {sortCards(playerHand).map((card) => {
+              const isSelected = selectedCards.includes(card.id);
+
+              return (
+                <div
+                  key={card.id}
+                  data-game-vibrate="true"
+                  onClick={() => toggleCard(card.id)}
+                  style={{
+                    ...cardFront,
+                    ...getCardFaceStyle(card),
+                    color: getCardColor(card),
+                    cursor: currentTurn === "player" ? "pointer" : "default",
+                    transition: "0.2s",
+                    transform: isSelected
+                      ? "translateY(-18px) scale(1.08)"
+                      : "translateY(0) scale(1)",
+                    zIndex: isSelected ? 2 : 1,
+                    border: cardFront.border,
+                    boxShadow: isSelected
+                      ? hasValidSelection
+                        ? "0 14px 26px rgba(34,197,94,0.42)"
+                        : "0 14px 26px rgba(239,68,68,0.42)"
+                      : cardFront.boxShadow,
                   }}
                 >
                   {renderCard(card)}
@@ -446,106 +424,32 @@ function MachineGame() {
               );
             })}
           </div>
-        </div>
 
-        <div
-          style={{
-            ...turnBox,
-            ...(currentTurn === "player" ? playerTurnBox : {}),
-            ...(currentTurn === "computer" ? computerTurnBox : {}),
-          }}
-        >
-          <strong>תור: {renderTurn(currentTurn)}</strong>
-          <small style={turnHint}>{renderTurnHint(currentTurn)}</small>
-        </div>
-      </div>
-
-      <div style={playerArea}>
-        <h2>השחקן</h2>
-        <p style={sumText}>
-          סכום יד: {playerSum}
-          {hasSelection && (
-            <span
-              style={{
-                ...selectionSum,
-                color: hasValidSelection ? "#86efac" : "#fca5a5",
-              }}
-            >
-              {" "}
-              | נבחר: {selectedCardsSum}
-            </span>
-          )}
-        </p>
-
-        {selectionHint && (
-          <div
-            style={{
-              ...selectionHintBox,
-              ...(hasSelection && !hasValidSelection ? invalidHintBox : {}),
-            }}
-          >
-            {selectionHint}
-          </div>
-        )}
-
-        <div style={hand}>
-          {sortCards(playerHand).map((card) => {
-            const isSelected = selectedCards.includes(card.id);
-
-            return (
-              <div
-                key={card.id}
-                onClick={() => toggleCard(card.id)}
+          {currentTurn !== "roundOver" && currentTurn !== "gameOver" && (
+            <div style={yanivActionBox}>
+              <p style={{ ...sumText, margin: "0 0 44px" }}>{playerSum}</p>
+              <button
+                data-game-vibrate="true"
                 style={{
-                  ...cardFront,
-                  color: getCardColor(card),
-                  cursor: currentTurn === "player" ? "pointer" : "default",
-                  transition: "0.2s",
-                  transform: isSelected
-                    ? "translateY(-18px) scale(1.08)"
-                    : "translateY(0) scale(1)",
-                  zIndex: isSelected ? 2 : 1,
-                  border: isSelected ? selectedCardBorder : cardFront.border,
-                  boxShadow: isSelected
-                    ? hasValidSelection
-                      ? "0 14px 26px rgba(34,197,94,0.42)"
-                      : "0 14px 26px rgba(239,68,68,0.42)"
-                    : cardFront.boxShadow,
+                  ...yanivBtn,
+                  opacity: canCallYaniv ? 1 : 0.45,
+                  cursor: canCallYaniv ? "pointer" : "default",
+                  boxShadow: canCallYaniv
+                    ? "0 0 0 4px rgba(34,197,94,0.22), 0 16px 32px rgba(0,0,0,0.28)"
+                    : "none",
+                }}
+                onClick={() => {
+                  if (canCallYaniv) {
+                    callYaniv();
+                    setSelectedCards([]);
+                  }
                 }}
               >
-                {renderCard(card)}
-              </div>
-            );
-          })}
+                יניב!
+              </button>
+            </div>
+          )}
         </div>
-
-        {currentTurn !== "roundOver" && currentTurn !== "gameOver" && (
-          <div style={yanivActionBox}>
-            <button
-              style={{
-                ...yanivBtn,
-                opacity: canCallYaniv ? 1 : 0.45,
-                cursor: canCallYaniv ? "pointer" : "default",
-                boxShadow: canCallYaniv
-                  ? "0 0 0 4px rgba(34,197,94,0.22), 0 16px 32px rgba(0,0,0,0.28)"
-                  : "none",
-              }}
-              onClick={() => {
-                if (canCallYaniv) {
-                  callYaniv();
-                  setSelectedCards([]);
-                }
-              }}
-            >
-              יניב!
-            </button>
-            <span style={yanivHint}>
-              {canCallYaniv
-                ? "אפשר לקרוא יניב עכשיו"
-                : `יניב זמין רק בסכום ${YANIV_LIMIT} או פחות`}
-            </span>
-          </div>
-        )}
 
         {isRoundFinished && (
           <div
@@ -603,9 +507,7 @@ function MachineGame() {
                   >
                     משחק חדש
                   </button>
-                  <button style={menuBtn} onClick={() => navigate("/menu")}>
-                    חזרה לתפריט
-                  </button>
+                  <BackButton onClick={() => navigate("/menu")} label="חזרה לתפריט" />
                 </div>
               </div>
             )}
@@ -617,32 +519,46 @@ function MachineGame() {
           </div>
         )}
 
-        {roundHistory.length > 0 && (
-          <div style={historyPanel}>
-            <div style={historyTitle}>סיבובים אחרונים</div>
 
-            {roundHistory.slice(0, 4).map((round) => (
-              <div key={round.roundNumber} style={historyRow}>
-                <span>#{round.roundNumber}</span>
-                <span>{renderRoundWinner(round)}</span>
-                <span>
-                  {renderPointsTarget(round.pointsAddedTo)} +{round.pointsAdded}
-                </span>
-                <span>
-                  {round.playerScore}:{round.computerScore}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
       </div>
     </div>
   );
 }
 
+function CardBackArtwork() {
+  return (
+    <span aria-hidden="true" style={cardBackArtwork}>
+      <span style={cardBackMedallion}>
+        <span style={cardBackCenter} />
+      </span>
+    </span>
+  );
+}
+
 function renderCard(card) {
   if (card.rank === 0) {
-    return <span style={jokerText}>JOKER</span>;
+    return (
+      <div role="img" aria-label="Joker" style={jokerArtwork}>
+        <span style={jokerCornerTop}>✦</span>
+        <svg viewBox="0 0 48 42" aria-hidden="true" style={jokerHat}>
+          <path
+            d="M5 32L10 14L20 27L24 7L29 27L39 14L43 32Q24 39 5 32Z"
+            fill="#8b5cf6"
+            stroke="#facc15"
+            strokeWidth="2.4"
+            strokeLinejoin="round"
+          />
+          <path d="M5 32Q24 39 43 32L41 38Q24 43 7 38Z" fill="#facc15" />
+          <circle cx="10" cy="12" r="4" fill="#ef4444" stroke="#fff1c2" strokeWidth="1.5" />
+          <circle cx="24" cy="5" r="4" fill="#38bdf8" stroke="#fff1c2" strokeWidth="1.5" />
+          <circle cx="40" cy="12" r="4" fill="#22c55e" stroke="#fff1c2" strokeWidth="1.5" />
+          <path d="M17 20L20 17L23 20L20 23Z" fill="#facc15" />
+          <path d="M29 20L32 17L35 20L32 23Z" fill="#facc15" />
+        </svg>
+        <span style={jokerLabel}>JOKER</span>
+        <span style={jokerCornerBottom}>✦</span>
+      </div>
+    );
   }
 
   const rank = getCardLabel(card).replace(card.suit, "");
@@ -656,8 +572,18 @@ function renderCard(card) {
   );
 }
 
+function getCardFaceStyle(card) {
+  if (card.rank !== 0) return {};
+
+  return {
+    background: "linear-gradient(145deg, #ffffff, #f1f5f9)",
+    color: "#4c1d95",
+    overflow: "hidden",
+  };
+}
+
 function getCardColor(card) {
-  if (card.rank === 0) return "#7c3aed";
+  if (card.rank === 0) return "#4c1d95";
 
   return card.suit === "♥" || card.suit === "♦" ? "#dc2626" : "#111";
 }
@@ -671,40 +597,10 @@ function ResultStat({ label, value }) {
   );
 }
 
-function renderTurn(turn) {
-  if (turn === "player") return "השחקן";
-  if (turn === "computer") return "המחשב";
-  if (turn === "roundOver") return "הסיבוב הסתיים";
-  if (turn === "gameOver") return "המשחק נגמר";
-  return turn;
-}
-
-function renderTurnHint(turn) {
-  if (turn === "player") return "בחר קלפים חוקיים והמהלך יתבצע לבד";
-  if (turn === "computer") return "המחשב חושב על המהלך הבא";
-  if (turn === "roundOver") return "הסיבוב הבא מתחיל מיד";
-  if (turn === "gameOver") return "המשחק הסתיים";
-  return "";
-}
-
 function renderRoundWinner(result) {
   if (!result) return "הסיבוב הסתיים";
   if (result.winner === "player") return "השחקן ניצח בסיבוב";
   return "המחשב ניצח בסיבוב";
-}
-
-function getSelectionHint({
-  hasSelection,
-  hasValidSelection,
-  automaticDiscardCard,
-}) {
-  if (!hasSelection) return "בחר קלף, זוג, שלישייה או סדרה כדי לבצע מהלך.";
-  if (!hasValidSelection) return "בחירה לא חוקית. אפשר להוריד קלף בודד, קבוצה או סדרה.";
-  if (automaticDiscardCard) {
-    return `בחירה חוקית. המשחק ייקח מהזרוקים את ${getCardLabel(automaticDiscardCard)}.`;
-  }
-
-  return "בחירה חוקית. המשחק ימשוך קלף מהקופה.";
 }
 
 function renderCaller(caller) {
@@ -715,36 +611,69 @@ function renderPointsTarget(target) {
   return target === "player" ? "השחקן" : "המחשב";
 }
 
-function getScoreProgress(score) {
-  return Math.min(100, Math.round((score / MAX_SCORE) * 100));
+function getRemainingLife(score) {
+  return Math.max(0, Math.min(MAX_SCORE, MAX_SCORE - score));
 }
 
 function getScoreColor(score) {
-  const progress = getScoreProgress(score);
+  const remaining = getRemainingLife(score);
 
-  if (progress >= 80) return "#ef4444";
-  if (progress >= 55) return "#f59e0b";
+  if (remaining <= 30) return "#ef4444";
+  if (remaining <= 70) return "#f59e0b";
   return "#22c55e";
 }
 
+function ScoreLifeMeter({ score, label }) {
+  const remaining = getRemainingLife(score);
+
+  return (
+    <div
+      style={scoreTrack}
+      role="meter"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={MAX_SCORE}
+      aria-valuenow={remaining}
+    >
+      <div
+        style={{
+          ...scoreFill,
+          width: `${remaining}%`,
+          background: getScoreColor(score),
+        }}
+      />
+    </div>
+  );
+}
+
 const page = {
-  minHeight: "100vh",
-  background: "#121212",
+  width: "100%",
+  height: "100dvh",
+  minHeight: 0,
+  background: "radial-gradient(circle at center, #166534 0%, #14532d 58%, #0f3d24 100%)",
   color: "white",
   fontFamily: "Arial",
   direction: "rtl",
-  padding: "25px",
+  padding: "8px 12px 10px",
   boxSizing: "border-box",
-  overflowX: "hidden",
+  overflow: "hidden",
+  display: "grid",
+  gridTemplateRows: "auto auto minmax(0, 0.85fr) minmax(0, 0.7fr) minmax(0, 1.1fr)",
+  gap: "7px",
 };
 
 const title = {
   textAlign: "center",
-  marginBottom: "12px",
-  fontSize: "clamp(34px, 6vw, 56px)",
+  fontFamily: "'Trebuchet MS', system-ui, sans-serif",
+  margin: "28px 0 0",
+  fontSize: "clamp(24px, 4.2vh, 42px)",
+  lineHeight: 1,
   letterSpacing: "0",
-  color: "#00aaff",
+  color: "#111827",
+  WebkitTextStroke: "0.4px #f8fafc",
+  textShadow: "0 2px 5px rgba(0,0,0,0.35)",
   fontWeight: 900,
+  alignSelf: "center",
 };
 
 const scoreBox = {
@@ -753,18 +682,19 @@ const scoreBox = {
   display: "flex",
   alignItems: "center",
   justifyContent: "center",
-  gap: "16px",
-  margin: "0 auto 22px",
-  padding: "12px 16px",
+  gap: "8px",
+  margin: "0 auto",
+  padding: "6px 12px",
   color: "#facc15",
-  background: "#1c1c20",
-  border: "1px solid #5f5f6a",
+  background: "radial-gradient(circle at center, #166534 0%, #14532d 58%, #0f3d24 100%)",
+  border: "1px solid rgba(203,213,225,0.28)",
   borderRadius: "12px",
-  flexWrap: "wrap",
+  flexWrap: "nowrap",
+  boxSizing: "border-box",
 };
 
 const scoreItem = {
-  width: "180px",
+  width: "min(180px, 30vw)",
   display: "grid",
   gap: "8px",
 };
@@ -774,25 +704,26 @@ const scoreLabel = {
   alignItems: "center",
   justifyContent: "space-between",
   color: "#f8fafc",
-  fontSize: "16px",
+  fontSize: "14px",
   fontWeight: "bold",
 };
 
 const scoreTrack = {
-  height: "9px",
+  direction: "ltr",
+  height: "10px",
   overflow: "hidden",
   borderRadius: "999px",
-  background: "rgba(255,255,255,0.13)",
+  background: "rgba(255,255,255,0.18)",
 };
 
 const scoreFill = {
   height: "100%",
   borderRadius: "999px",
-  transition: "width 0.25s ease",
+  transition: "width 0.35s ease, background 0.35s ease",
 };
 
 const roundBadge = {
-  minWidth: "112px",
+  minWidth: "70px",
   display: "grid",
   gap: "2px",
   justifyItems: "center",
@@ -807,107 +738,116 @@ const roundHint = {
 
 const gameNav = {
   position: "absolute",
-  top: "20px",
-  right: "20px",
-  left: "20px",
+  top: "8px",
+  right: "12px",
+  left: "12px",
   display: "flex",
   justifyContent: "space-between",
   gap: "12px",
   pointerEvents: "none",
 };
 
-const navBtn = {
-  minWidth: "100px",
-  height: "42px",
-  padding: "0 18px",
-  borderRadius: "10px",
-  border: "1px solid #ffffff",
-  background: "#50505f",
-  color: "white",
-  fontWeight: "bold",
-  cursor: "pointer",
-  pointerEvents: "auto",
-};
-
-const settingsGameBtn = {
-  ...navBtn,
-  background: "#0078ff",
-};
-
 const enemyArea = {
   textAlign: "center",
-  marginBottom: "18px",
-  padding: "12px",
+  minHeight: 0,
+  padding: "clamp(4px, 0.8vh, 8px)",
   borderRadius: "12px",
-  background: "linear-gradient(180deg, #24242a, #1a1a1f)",
+  background: "radial-gradient(circle at center, #166534 0%, #14532d 58%, #0f3d24 100%)",
   border: "1px solid rgba(203,213,225,0.28)",
   width: "min(820px, 100%)",
   marginInline: "auto",
   overflow: "hidden",
+  display: "grid",
+  alignContent: "center",
+  justifyItems: "center",
+  gap: "clamp(24px, 4vh, 34px)",
+  boxSizing: "border-box",
 };
 
 const playerArea = {
   textAlign: "center",
-  marginTop: "18px",
-  padding: "12px",
+  minHeight: 0,
+  padding: "clamp(5px, 0.9vh, 9px)",
   borderRadius: "12px",
-  background: "linear-gradient(180deg, #24242a, #1a1a1f)",
+  background: "radial-gradient(circle at center, #166534 0%, #14532d 58%, #0f3d24 100%)",
   border: "1px solid rgba(203,213,225,0.28)",
   width: "min(900px, 100%)",
   marginInline: "auto",
   overflow: "hidden",
+  display: "grid",
+  alignContent: "center",
+  justifyItems: "center",
+  gap: "clamp(24px, 4vh, 34px)",
+  boxSizing: "border-box",
 };
 
 const board = {
   display: "grid",
-  gridTemplateColumns: "minmax(120px, 150px) minmax(190px, 230px) minmax(150px, 1fr)",
+  gridTemplateColumns: "minmax(110px, 0.8fr) minmax(125px, 1.1fr)",
   alignItems: "center",
   justifyContent: "center",
-  gap: "18px",
+  gap: "8px",
   width: "min(860px, 100%)",
-  minHeight: "210px",
+  minHeight: 0,
   margin: "0 auto",
-  padding: "18px",
+  padding: "6px",
   background: "radial-gradient(circle at center, #166534 0%, #14532d 58%, #0f3d24 100%)",
-  border: "7px solid #6b3f1f",
+  border: "5px solid #6b3f1f",
   borderRadius: "16px",
   boxShadow:
-    "inset 0 0 38px rgba(0,0,0,0.32), 0 18px 45px rgba(0,0,0,0.38)",
-  overflowX: "auto",
+    "inset 0 0 24px rgba(0,0,0,0.32), 0 10px 24px rgba(0,0,0,0.32)",
+  overflow: "hidden",
+  boxSizing: "border-box",
+};
+
+const handAndYaniv = {
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  gap: "clamp(6px, 2vw, 16px)",
+  direction: "rtl",
+  width: "100%",
+  minWidth: 0,
 };
 
 const hand = {
   display: "grid",
-  gridTemplateColumns: "repeat(auto-fit, minmax(48px, 66px))",
+  gridTemplateColumns: "repeat(5, minmax(0, 1fr))",
+  width: "min(100%, 350px)",
   direction: "ltr",
   justifyContent: "center",
-  gap: "9px 8px",
+  gap: "4px",
   alignItems: "center",
   minWidth: 0,
 };
 
 const discardStack = {
   position: "relative",
-  width: "180px",
-  height: "138px",
+  display: "flex",
+  direction: "ltr",
+  alignItems: "center",
+  justifyContent: "center",
+  gap: "2px",
+  width: "clamp(100px, 16vh, 140px)",
+  height: "clamp(56px, 9vh, 74px)",
   margin: "0 auto",
 };
 
 const cardFront = {
-  width: "100%",
-  maxWidth: "66px",
-  aspectRatio: "2 / 2.92",
-  minHeight: "78px",
+  width: "clamp(40px, 6vh, 58px)",
+  height: "clamp(56px, 8.8vh, 72px)",
+  minHeight: 0,
   background: "linear-gradient(145deg, #ffffff, #f1f5f9)",
   color: "#111",
-  borderRadius: "10px",
+  borderRadius: "8px",
   display: "flex",
   alignItems: "center",
   justifyContent: "center",
-  fontSize: "18px",
+  fontSize: "clamp(12px, 1.8vh, 16px)",
   fontWeight: "bold",
   boxShadow: "0 8px 16px rgba(0,0,0,0.33)",
-  border: "1px solid rgba(15,23,42,0.16)",
+  border: "5px solid #111111",
+  boxSizing: "border-box",
   position: "relative",
   userSelect: "none",
   marginInline: "auto",
@@ -915,11 +855,40 @@ const cardFront = {
 
 const cardBack = {
   ...cardFront,
+  background: "linear-gradient(145deg, #fffef8, #e8e4d8)",
+  border: "5px solid #111111",
+  overflow: "hidden",
+};
+
+const cardBackArtwork = {
+  position: "absolute",
+  inset: 3,
+  display: "grid",
+  placeItems: "center",
+  boxSizing: "border-box",
+  border: "1px solid rgba(174,184,200,0.95)",
+  borderRadius: "5px",
   background:
-    "repeating-linear-gradient(45deg, rgba(255,255,255,0.14) 0 8px, transparent 8px 16px), linear-gradient(135deg, #1d4ed8, #0f172a)",
-  color: "white",
-  fontSize: "36px",
-  border: "1px solid rgba(255,255,255,0.24)",
+    "repeating-linear-gradient(45deg, rgba(25,29,36,0.12) 0 2px, transparent 2px 7px), repeating-linear-gradient(-45deg, rgba(25,29,36,0.08) 0 2px, transparent 2px 7px), linear-gradient(145deg, #fffef8, #e8e4d8)",
+};
+
+const cardBackMedallion = {
+  width: "30%",
+  aspectRatio: "1",
+  display: "grid",
+  placeItems: "center",
+  transform: "rotate(45deg)",
+  border: "2px solid #c4ccd8",
+  borderRadius: "4px",
+  background: "rgba(25,29,36,0.9)",
+  boxShadow: "0 0 0 2px rgba(196,204,216,0.32)",
+};
+
+const cardBackCenter = {
+  width: "38%",
+  aspectRatio: "1",
+  background: "linear-gradient(145deg, #f4f7fb, #aeb8c8)",
+  borderRadius: "2px",
 };
 
 const deckCard = {
@@ -941,86 +910,59 @@ const emptyCard = {
 
 const pileBox = {
   textAlign: "center",
-  minWidth: "120px",
-  padding: "10px 12px",
-  borderRadius: "12px",
-  background: "rgba(18, 18, 18, 0.32)",
-  border: "1px solid rgba(255,255,255,0.16)",
+  minWidth: 0,
+  padding: "4px 6px",
 };
 
-const turnBox = {
-  background: "rgba(18, 18, 18, 0.52)",
-  minHeight: "58px",
-  padding: "12px 18px",
-  borderRadius: "12px",
-  fontSize: "18px",
-  border: "1px solid rgba(255,255,255,0.18)",
-  display: "grid",
-  placeItems: "center",
-  gap: "4px",
-  fontWeight: "bold",
-};
-
-const turnHint = {
-  color: "#cbd5e1",
-  fontSize: "12px",
-  fontWeight: "bold",
-};
-
-const playerTurnBox = {
+const activePlayerArea = {
   border: "2px solid #facc15",
-  background: "rgba(74,59,16,0.78)",
-  color: "#fef3c7",
-};
-
-const computerTurnBox = {
-  border: "2px solid #60a5fa",
-  background: "rgba(30,64,175,0.5)",
-  color: "#dbeafe",
+  boxShadow: "0 0 12px rgba(250,204,21,0.24)",
 };
 
 const sumText = {
   color: "#facc15",
-  fontSize: "18px",
+  fontSize: "clamp(12px, 1.8vh, 16px)",
   fontWeight: "bold",
+  margin: "2px 0",
 };
 
-const selectionSum = {
-  fontSize: "16px",
+const playerNameLabel = {
+  maxWidth: "75%",
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
 };
 
-const selectionHintBox = {
-  width: "min(520px, 100%)",
-  minHeight: "38px",
-  display: "grid",
-  placeItems: "center",
-  margin: "0 auto 14px",
-  padding: "8px 12px",
-  borderRadius: "10px",
-  background: "rgba(22,101,52,0.28)",
-  border: "1px solid rgba(134,239,172,0.34)",
-  color: "#dcfce7",
-  fontSize: "14px",
-  fontWeight: "bold",
-  boxSizing: "border-box",
+const robotIcon = {
+  fontSize: "clamp(18px, 2.7vh, 23px)",
+  lineHeight: 1,
 };
 
-const invalidHintBox = {
-  background: "rgba(127,29,29,0.38)",
-  border: "1px solid rgba(252,165,165,0.45)",
-  color: "#fecaca",
+const sectionHeading = {
+  margin: "2px 0",
+  fontSize: "clamp(15px, 2.2vh, 19px)",
+};
+
+const pileTitle = {
+  margin: "2px 0 4px",
+  fontSize: "clamp(13px, 1.8vh, 16px)",
+};
+
+const pileCaption = {
+  margin: "4px 0 0",
+  fontSize: "clamp(11px, 1.5vh, 13px)",
 };
 
 const actionBtn = {
-  marginTop: "20px",
-  marginInline: "6px",
-  minHeight: "46px",
-  padding: "11px 22px",
+  marginTop: "4px",
+  marginInline: "4px",
+  minHeight: "36px",
+  padding: "6px 16px",
   borderRadius: "10px",
   border: "2px solid #ffffff",
   background: "#0078ff",
   color: "white",
-  fontSize: "18px",
+  fontSize: "16px",
   fontWeight: "bold",
   cursor: "pointer",
 };
@@ -1034,13 +976,8 @@ const yanivBtn = {
 const yanivActionBox = {
   display: "grid",
   justifyItems: "center",
-  gap: "7px",
-};
-
-const yanivHint = {
-  color: "#cbd5e1",
-  fontSize: "13px",
-  fontWeight: "bold",
+  gap: "2px",
+  transform: "translateX(-35px)",
 };
 
 const resultPanel = {
@@ -1148,41 +1085,9 @@ const finalActions = {
   flexWrap: "wrap",
 };
 
-const menuBtn = {
-  ...actionBtn,
-  background: "#40404a",
-};
-
 const saveStatusText = {
   color: "#cbd5e1",
   fontSize: "14px",
-};
-
-const historyPanel = {
-  width: "min(560px, 100%)",
-  margin: "18px auto 0",
-  padding: "14px",
-  borderRadius: "12px",
-  background: "#1c1c20",
-  border: "1px solid #4f4f58",
-};
-
-const historyTitle = {
-  color: "#facc15",
-  fontSize: "16px",
-  fontWeight: "bold",
-  marginBottom: "10px",
-};
-
-const historyRow = {
-  display: "grid",
-  gridTemplateColumns: "42px 1fr 110px 64px",
-  gap: "8px",
-  alignItems: "center",
-  padding: "8px 10px",
-  color: "#e2e8f0",
-  fontSize: "14px",
-  borderTop: "1px solid rgba(255,255,255,0.08)",
 };
 
 const cardFace = {
@@ -1203,7 +1108,7 @@ const cardCorner = {
 };
 
 const cardSuit = {
-  fontSize: "31px",
+  fontSize: "clamp(19px, 3vh, 27px)",
   lineHeight: 1,
 };
 
@@ -1216,9 +1121,52 @@ const cardCornerBottom = {
   transform: "rotate(180deg)",
 };
 
-const jokerText = {
-  fontSize: "14px",
-  letterSpacing: "0",
+const jokerArtwork = {
+  position: "absolute",
+  inset: "4px",
+  border: "1px solid rgba(250,204,21,0.88)",
+  borderRadius: "4px",
+  background: "radial-gradient(circle at 50% 34%, #ffffff, #f1f5f9 82%)",
+  display: "flex",
+  flexDirection: "column",
+  alignItems: "center",
+  justifyContent: "center",
+  gap: "1px",
+  overflow: "hidden",
+};
+
+const jokerCornerTop = {
+  position: "absolute",
+  top: "1px",
+  left: "3px",
+  color: "#6d28d9",
+  fontSize: "8px",
+  lineHeight: 1,
+};
+
+const jokerCornerBottom = {
+  ...jokerCornerTop,
+  top: "auto",
+  left: "auto",
+  right: "3px",
+  bottom: "1px",
+  transform: "rotate(180deg)",
+};
+
+const jokerHat = {
+  width: "78%",
+  height: "55%",
+  overflow: "visible",
+  flexShrink: 0,
+};
+
+const jokerLabel = {
+  color: "#4c1d95",
+  fontSize: "clamp(5px, 0.9vh, 7px)",
+  fontWeight: 900,
+  letterSpacing: "0.08em",
+  lineHeight: 1,
+  textShadow: "0 1px 2px rgba(76,29,149,0.12)",
 };
 
 export default MachineGame;

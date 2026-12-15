@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import BackButton from "../components/BackButton";
 import { API_BASE_URL } from "../services/api";
 import { useAuth } from "../hooks/useAuth";
 import defaultProfileImage from "../assets/default_profile.jpg";
@@ -187,9 +188,7 @@ function EditProfile() {
     return (
       <div style={page}>
         <main style={shell}>
-          <button style={backBtn} onClick={() => navigate("/profile")}>
-            חזרה
-          </button>
+          <BackButton onClick={() => navigate("/profile")} label="חזרה לפרופיל" />
           <section style={panel}>
             <h1 style={title}>עריכת פרופיל</h1>
             <p style={messageStyle}>אורח לא יכול לערוך פרופיל.</p>
@@ -203,9 +202,7 @@ function EditProfile() {
     <div style={page}>
       <main style={shell}>
         <header style={header}>
-          <button style={backBtn} onClick={() => navigate("/profile")}>
-            חזרה
-          </button>
+          <BackButton onClick={() => navigate("/profile")} label="חזרה לפרופיל" />
           <h1 style={title}>עריכת פרופיל</h1>
           <button style={saveTopBtn} onClick={saveProfile} disabled={isSaving}>
             שמור
@@ -391,11 +388,6 @@ const baseBtn = {
   color: "white",
   fontWeight: "bold",
   cursor: "pointer",
-};
-
-const backBtn = {
-  ...baseBtn,
-  background: "rgba(255,255,255,0.08)",
 };
 
 const saveTopBtn = {

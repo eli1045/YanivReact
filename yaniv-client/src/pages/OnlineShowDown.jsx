@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import BackButton from "../components/BackButton";
+import SettingsButton from "../components/SettingsButton";
 import { useAuth } from "../hooks/useAuth";
 import { API_BASE_URL } from "../services/api";
 import defaultProfileImage from "../assets/default_profile.jpg";
 import { getGuestOnlineName } from "../utils/guestPlayer";
 import {
+  MAX_SCORE,
   YANIV_LIMIT,
-  chooseDiscardToTake,
+  getAllowedDiscardIds,
   getCardLabel,
   getHandSum,
   isValidDrop,
@@ -14,18 +17,24 @@ import {
 } from "../utils/yanivRules";
 
 function OnlineShowdown() {
+  const location = useLocation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { user } = useAuth();
   const [activeRoom, setActiveRoom] = useState(null);
-  const [selectedCards, setSelectedCards] = useState([]);
+  const [selectedCards, setSelectedCards] = useState(
+    () => location.state?.selectedCards || []
+  );
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState("מחפשים יריב...");
-  const didAutoQuickMatch = useRef(false);
   const didOpenVictory = useRef("");
 
   const playerName = user.isGuest ? getGuestOnlineName() : user.username;
   const playerAvatar = user.profileImage || defaultProfileImage;
+  const activeRoomRef = useRef(activeRoom);
+  const playerNameRef = useRef(playerName);
+  activeRoomRef.current = activeRoom;
+  playerNameRef.current = playerName;
   const linkedRoomCode = searchParams.get("room");
   const tournamentId = searchParams.get("tournamentId");
   const tournamentStage = searchParams.get("stage");
@@ -33,10 +42,27 @@ function OnlineShowdown() {
   const returnPath = tournamentId ? "/tournament" : "/menu";
   const tournamentStageLabel =
     tournamentStage === "final"
-      ? "גמר"
+      ? "Online Game: Final"
       : tournamentStage === "semifinal"
-        ? "חצי גמר"
+        ? "Online Game: Semi Final"
         : "";
+
+  useEffect(() => {
+    const leaveRoomOnExit = () => {
+      const room = activeRoomRef.current;
+      if (!room?.code || room.status === "finished") return;
+
+      sendRoomLeaveBeacon(room.code, playerNameRef.current);
+    };
+
+    window.addEventListener("popstate", leaveRoomOnExit);
+    window.addEventListener("beforeunload", leaveRoomOnExit);
+
+    return () => {
+      window.removeEventListener("popstate", leaveRoomOnExit);
+      window.removeEventListener("beforeunload", leaveRoomOnExit);
+    };
+  }, []);
 
   useEffect(() => {
     if (!activeRoom?.code) return undefined;
@@ -53,6 +79,8 @@ function OnlineShowdown() {
 
           if (response.ok) {
             setActiveRoom(data.room);
+          } else if ([403, 404].includes(response.status)) {
+            navigate("/menu", { replace: true });
           }
         } catch {
           setStatus("אין חיבור לשרת כרגע");
@@ -63,7 +91,7 @@ function OnlineShowdown() {
     }, 2500);
 
     return () => clearInterval(interval);
-  }, [activeRoom?.code, playerName]);
+  }, [activeRoom?.code, navigate, playerName, tournamentId]);
 
   useEffect(() => {
     if (!linkedRoomCode || activeRoom?.code === linkedRoomCode) {
@@ -83,6 +111,11 @@ function OnlineShowdown() {
 
         if (response.ok && !isCancelled) {
           setActiveRoom(data.room);
+          return;
+        }
+
+        if ([403, 404].includes(response.status) && !isCancelled) {
+          navigate("/menu", { replace: true });
         }
       } catch {
         if (!isCancelled) {
@@ -96,7 +129,7 @@ function OnlineShowdown() {
     return () => {
       isCancelled = true;
     };
-  }, [activeRoom?.code, linkedRoomCode, playerName]);
+  }, [activeRoom?.code, linkedRoomCode, navigate, playerName, tournamentId]);
 
   useEffect(() => {
     const finalResult = activeRoom?.game?.finalResult;
@@ -178,45 +211,6 @@ function OnlineShowdown() {
     returnPath,
   ]);
 
-  const quickMatch = useCallback(async () => {
-    setLoading(true);
-    setStatus("מחפשים יריב...");
-
-    try {
-      const response = await fetch(`${API_BASE_URL}/matchmaking/showdown`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ username: playerName }),
-      });
-      const data = await response.json();
-
-      if (!response.ok) {
-        setStatus(data.message || "לא הצלחנו למצוא יריב");
-        return;
-      }
-
-      setActiveRoom(data.room);
-      setStatus(
-        data.room.status === "waiting"
-          ? "נכנסת לתור, מחכים לשחקן נוסף"
-          : "נמצא יריב, המשחק התחיל"
-      );
-    } catch {
-      setStatus("אין חיבור לשרת כרגע");
-    } finally {
-      setLoading(false);
-    }
-  }, [playerName]);
-
-  useEffect(() => {
-    if (didAutoQuickMatch.current || linkedRoomCode) return;
-
-    didAutoQuickMatch.current = true;
-    quickMatch();
-  }, [linkedRoomCode, quickMatch]);
-
   useEffect(() => {
     if (
       activeRoom?.status !== "finished" ||
@@ -279,27 +273,25 @@ function OnlineShowdown() {
   const isRoundActive = activeRoom?.status === "playing";
   const canCallYaniv =
     isRoundActive && isMyTurn && activeRoom?.game?.playerSum <= YANIV_LIMIT;
+  const discardPile = activeRoom?.game?.discardPile || [];
+  const lastDropIds = getOnlineLastDropIds(activeRoom?.game);
+  const allowedDiscardIds = getAllowedDiscardIds(lastDropIds);
+  const canDrawFromDeck =
+    isRoundActive && isMyTurn && hasValidSelection && !loading;
+  const canTakeDiscardCard = (cardId) =>
+    canDrawFromDeck && allowedDiscardIds.includes(cardId);
+  const visibleDiscardCards = discardPile.filter((card) =>
+    lastDropIds.includes(card.id)
+  );
+  const hiddenDiscardCards = discardPile.filter(
+    (card) => !lastDropIds.includes(card.id)
+  );
   const sortedPlayerHand = activeRoom?.game?.playerHand
     ? sortCards(activeRoom.game.playerHand)
     : [];
-  const handAfterSelectedDrop =
-    activeRoom?.game?.playerHand.filter(
-      (card) => !selectedCards.includes(card.id)
-    ) || [];
-  const automaticDiscardCard =
-    hasValidSelection && activeRoom?.game
-      ? chooseDiscardToTake(
-          handAfterSelectedDrop,
-          activeRoom.game.discardTop ? [activeRoom.game.discardTop] : [],
-          activeRoom.game.playerSum
-        )
-      : null;
-  const selectionHint = getOnlineSelectionHint({
-    hasSelection: selectedCardObjects.length > 0,
-    hasValidSelection,
-    automaticDiscardCard,
-    isMyTurn,
-  });
+  const opponentName = activeRoom?.game?.opponent || "היריב";
+  const onlinePlayerScore = activeRoom?.game?.scores?.[playerName] ?? 0;
+  const onlineOpponentScore = activeRoom?.game?.scores?.[opponentName] ?? 0;
 
   const toggleCard = (cardId) => {
     if (!isRoundActive || !isMyTurn || loading) return;
@@ -311,78 +303,62 @@ function OnlineShowdown() {
     );
   };
 
-  useEffect(() => {
-    if (
-      !activeRoom?.code ||
-      !isRoundActive ||
-      !isMyTurn ||
-      !hasValidSelection ||
-      loading
-    ) {
-      return undefined;
+  const leaveOnlineRoom = async () => {
+    const roomCode = activeRoomRef.current?.code || linkedRoomCode;
+
+    if (roomCode && activeRoomRef.current?.status !== "finished") {
+      const leaveUrl = `${API_BASE_URL}/rooms/${encodeURIComponent(
+        roomCode
+      )}/leave?username=${encodeURIComponent(playerName)}`;
+
+      try {
+        const response = await fetch(leaveUrl, { method: "POST" });
+        if (!response.ok && response.status !== 404) {
+          sendRoomLeaveBeacon(roomCode, playerName);
+        }
+      } catch {
+        sendRoomLeaveBeacon(roomCode, playerName);
+      }
     }
 
-    const timer = setTimeout(() => {
-      const playAutomaticTurn = async () => {
-        setLoading(true);
-        setStatus("");
+    navigate(returnPath);
+  };
 
-        try {
-          const handAfterDrop = activeRoom.game.playerHand.filter(
-            (card) => !selectedCards.includes(card.id)
-          );
-          const discardCardToTake = chooseDiscardToTake(
-            handAfterDrop,
-            activeRoom.game.discardTop ? [activeRoom.game.discardTop] : [],
-            activeRoom.game.playerSum
-          );
-          const response = await fetch(
-            `${API_BASE_URL}/rooms/${activeRoom.code}/play`,
-            {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-              },
-              body: JSON.stringify({
-                username: playerName,
-                cardIds: selectedCards,
-                drawType: discardCardToTake ? "discard" : "deck",
-                discardCardId: discardCardToTake?.id,
-              }),
-            }
-          );
-          const data = await response.json();
+  const playOnlineTurn = async (drawType, discardCardId) => {
+    if (!activeRoom?.code || !canDrawFromDeck) return;
+    if (drawType === "discard" && !canTakeDiscardCard(discardCardId)) return;
 
-          if (!response.ok) {
-            setStatus(data.message || "המהלך לא בוצע");
-            return;
-          }
+    setLoading(true);
+    setStatus("");
 
-          setSelectedCards([]);
-          setActiveRoom(data.room);
-        } catch {
-          setStatus("אין חיבור לשרת כרגע");
-        } finally {
-          setLoading(false);
-        }
-      };
+    try {
+      const response = await fetch(`${API_BASE_URL}/rooms/${activeRoom.code}/play`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          username: playerName,
+          cardIds: selectedCards,
+          drawType,
+          discardCardId,
+        }),
+      });
+      const data = await response.json();
 
-      playAutomaticTurn();
-    }, 850);
+      if (!response.ok) {
+        setStatus(data.message || "המהלך לא בוצע");
+        return;
+      }
 
-    return () => clearTimeout(timer);
-  }, [
-    activeRoom?.code,
-    activeRoom?.game?.discardTop,
-    activeRoom?.game?.playerHand,
-    activeRoom?.game?.playerSum,
-    hasValidSelection,
-    isMyTurn,
-    isRoundActive,
-    loading,
-    playerName,
-    selectedCards,
-  ]);
+      setSelectedCards([]);
+      setActiveRoom(data.room);
+    } catch {
+      setStatus("אין חיבור לשרת כרגע");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const callOnlineYaniv = async () => {
     if (!activeRoom?.code || !canCallYaniv) return;
@@ -462,236 +438,320 @@ function OnlineShowdown() {
   }, [activeRoom?.code, activeRoom?.host, activeRoom?.status, loading, playerName]);
 
   return (
-    <div style={page}>
+    <div style={activeRoom?.game ? onlineGamePage : page}>
       <div style={gameNav}>
-        <button style={navBtn} onClick={() => navigate(returnPath)}>
-          {tournamentId ? "טורניר" : "תפריט"}
-        </button>
-        <button style={settingsGameBtn} onClick={() => navigate("/settings")}>
-          הגדרות
-        </button>
+        <BackButton
+          onClick={leaveOnlineRoom}
+          label={tournamentId ? "חזרה לטורניר" : "חזרה לתפריט"}
+        />
+        <SettingsButton
+          onClick={() =>
+            navigate("/settings", {
+              state: {
+                returnTo: `${location.pathname}${location.search}`,
+                returnState: { selectedCards },
+              },
+            })
+          }
+        />
       </div>
 
-      <main style={shell}>
-        <section style={hero}>
-          <div style={logoCircle}>🂡</div>
-          <h1 style={title}>אונליין</h1>
-          <p style={subtitle}>שידוך אוטומטי למשחק מול שחקן נוסף</p>
-        </section>
+      <main style={activeRoom?.game ? onlineGameShell : shell}>
+        {!activeRoom?.game && (
+          <>
+            <section style={hero}>
+              <div style={logoCircle}>🂡</div>
+              <h1 style={title}>אונליין</h1>
+              <p style={subtitle}>שידוך אוטומטי למשחק מול שחקן נוסף</p>
+            </section>
 
-        <section style={panel}>
-          {status && <div style={statusBox}>{status}</div>}
+            <section style={panel}>
+              {status && <div style={statusBox}>{status}</div>}
 
-          {activeRoom && (
-            <div style={activeRoomBox}>
-              <span>
-                {getRoomStatusText(activeRoom)}
-              </span>
-              <span>{activeRoom.players.join(" מול ")}</span>
-            </div>
-          )}
-        </section>
-
-        {activeRoom?.game && (
-          <section style={gamePanel}>
-            <div style={gameHeader}>
-              <div>
-                <h2 style={roomsTitle}>
-                  {tournamentStageLabel
-                    ? `משחק אונליין | ${tournamentStageLabel}`
-                    : "משחק אונליין"}
-                </h2>
-                <span style={mutedText}>
-                  תור: {activeRoom.game.currentTurn}
-                </span>
-              </div>
-
-              <div style={gameMeta}>
-                {activeRoom.game.scores &&
-                  Object.entries(activeRoom.game.scores).map(([name, score]) => (
-                    <span key={name}>
-                      {name}: {score}
-                    </span>
-                  ))}
-                <span>קופה: {activeRoom.game.deckCount}</span>
-                <span>יריב: {activeRoom.game.opponentCardCount} קלפים</span>
-              </div>
-            </div>
-
-            {activeRoom.game.roundResult && (
-              <div
-                style={{
-                  ...resultBox,
-                  ...(activeRoom.game.roundResult.assaf ? assafResultBox : {}),
-                  ...(activeRoom.status === "finished" ? finalResultBox : {}),
-                }}
-              >
-                {activeRoom.game.roundResult.assaf && (
-                  <span style={assafBadge}>אסף!</span>
-                )}
-                <strong>
-                  {activeRoom.status === "finished" && activeRoom.game.finalResult
-                    ? `${activeRoom.game.finalResult.winner} ניצח במשחק`
-                    : renderOnlineWinner(activeRoom.game.roundResult)}
-                </strong>
-                <span>
-                  {activeRoom.game.roundResult.assaf
-                    ? "אסף"
-                    : "יניב הצליח"}
-                </span>
-                <div style={resultStats}>
-                  <OnlineResultStat
-                    label="קורא יניב"
-                    value={activeRoom.game.roundResult.caller}
-                  />
-                  <OnlineResultStat
-                    label="יד שלך"
-                    value={activeRoom.game.roundResult.sums?.[playerName] ?? "-"}
-                  />
-                  <OnlineResultStat
-                    label="יד יריב"
-                    value={
-                      activeRoom.game.roundResult.sums?.[
-                        activeRoom.game.opponent
-                      ] ?? "-"
-                    }
-                  />
-                  <OnlineResultStat
-                    label="נקודות נוספו"
-                    value={`${activeRoom.game.roundResult.pointsTarget} +${activeRoom.game.roundResult.pointsAdded}`}
-                  />
+              {activeRoom && (
+                <div style={activeRoomBox}>
+                  <span>{getRoomStatusText(activeRoom)}</span>
+                  <span>{activeRoom.players.join(" מול ")}</span>
                 </div>
-
-                {activeRoom.status === "roundOver" && (
-                  <span style={finalOnlineText}>הסיבוב הבא יתחיל מיד...</span>
-                )}
-
-                {activeRoom.status === "finished" && (
-                  <>
-                    <span style={finalOnlineText}>
-                      המשחק נשמר בסטטיסטיקות של השחקנים הרשומים
-                    </span>
-                    <button style={finishBtn} onClick={() => navigate(returnPath)}>
-                      {tournamentId ? "חזרה לטורניר" : "חזרה לתפריט"}
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
-
-            <div style={onlineBoard}>
-              <div
-                style={{
-                  ...playerPanel,
-                  ...(isMyTurn ? activePlayerPanel : {}),
-                }}
-              >
-                <div style={avatarCircle}>
-                  <img src={playerAvatar} alt="" style={avatarImg} />
-                </div>
-                <span style={panelName}>{playerName}</span>
-                <span style={turnTag}>{isMyTurn ? "התור שלך" : "ממתין"}</span>
-              </div>
-
-              <div
-                style={{
-                  ...playerPanel,
-                  ...(!isMyTurn ? activePlayerPanel : {}),
-                }}
-              >
-                <div style={avatarCircle}>
-                  <img src={defaultProfileImage} alt="" style={avatarImg} />
-                </div>
-                <span style={panelName}>{activeRoom.game.opponent}</span>
-                <span style={turnTag}>
-                  {!isMyTurn ? "בתור" : "ממתין"}
-                </span>
-                <span style={mutedText}>
-                  {activeRoom.game.opponentCardCount} קלפים
-                </span>
-              </div>
-
-              <div style={onlinePile}>
-                <span style={mutedText}>קלף פתוח</span>
-                <div
-                  style={{
-                    ...onlineCard,
-                    color: getCardColor(activeRoom.game.discardTop),
-                  }}
-                >
-                  {renderCard(activeRoom.game.discardTop)}
-                </div>
-              </div>
-
-              <div style={onlineHand}>
-                <span style={mutedText}>
-                  היד שלך | סכום {activeRoom.game.playerSum}
-                  {selectedCardObjects.length > 0 &&
-                    ` | נבחר ${getHandSum(selectedCardObjects)}`}
-                </span>
-                {selectionHint && (
-                  <div
-                    style={{
-                      ...selectionHintBox,
-                      ...(selectedCardObjects.length > 0 && !hasValidSelection
-                        ? invalidHintBox
-                        : {}),
-                    }}
-                  >
-                    {selectionHint}
-                  </div>
-                )}
-                <div style={cardsRow}>
-                  {sortedPlayerHand.map((card) => (
-                    <div
-                      key={card.id}
-                      onClick={() => toggleCard(card.id)}
-                      style={{
-                        ...onlineCard,
-                        color: getCardColor(card),
-                        cursor: isMyTurn ? "pointer" : "default",
-                        transform: selectedCards.includes(card.id)
-                          ? "translateY(-12px)"
-                          : "translateY(0)",
-                        border: selectedCards.includes(card.id)
-                          ? hasValidSelection
-                            ? "3px solid #22c55e"
-                            : "3px solid #ef4444"
-                          : onlineCard.border,
-                      }}
-                    >
-                      {renderCard(card)}
-                    </div>
-                  ))}
-                </div>
-
-                <div style={turnActions}>
-                  <div style={yanivActionBox}>
-                    <button
-                      style={{
-                        ...yanivActionBtn,
-                        opacity: canCallYaniv ? 1 : 0.45,
-                        cursor: canCallYaniv ? "pointer" : "default",
-                      }}
-                      onClick={callOnlineYaniv}
-                      disabled={!canCallYaniv || loading}
-                    >
-                      יניב!
-                    </button>
-                    <span style={yanivHint}>
-                      {canCallYaniv
-                        ? "אפשר לקרוא יניב עכשיו"
-                        : `יניב זמין רק בסכום ${YANIV_LIMIT} או פחות`}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </section>
+              )}
+            </section>
+          </>
         )}
 
+        {activeRoom?.game && (
+          <>
+            <h1 style={onlineGameTitle}>
+              {tournamentStageLabel || "OnlineGame"}
+            </h1>
+
+            <div style={onlineScoreBox}>
+              <div style={onlineScoreItem}>
+                <div style={onlineScoreLabel}>
+                  <span style={onlineScoreName}>{playerName}</span>
+                  <strong>{onlinePlayerScore}</strong>
+                </div>
+                <OnlineScoreMeter score={onlinePlayerScore} label={`חיים שנותרו ל${playerName}`} />
+              </div>
+
+              <div style={onlineRoundBadge}>
+                <span>סיבוב 1</span>
+                <small style={onlineRoundHint}>עד {MAX_SCORE}</small>
+              </div>
+
+              <div style={onlineScoreItem}>
+                <div style={onlineScoreLabel}>
+                  <span style={onlineScoreName}>{opponentName}</span>
+                  <strong>{onlineOpponentScore}</strong>
+                </div>
+                <OnlineScoreMeter score={onlineOpponentScore} label={`חיים שנותרו ל${opponentName}`} />
+              </div>
+            </div>
+
+            <section
+              style={{
+                ...onlineOpponentArea,
+                ...(activeRoom.game.currentTurn === opponentName && isRoundActive
+                  ? onlineActiveArea
+                  : {}),
+              }}
+            >
+              <h2 style={onlineSectionHeading}>{opponentName}</h2>
+              <div style={onlineOpponentHand}>
+                {Array.from(
+                  { length: activeRoom.game.opponentCardCount },
+                  (_, index) => (
+                    <div key={index} style={onlineCardBack} aria-hidden="true">
+                      <OnlineCardBackArtwork />
+                    </div>
+                  )
+                )}
+              </div>
+            </section>
+
+            <section style={onlineGameBoard}>
+              <div style={onlinePileBox}>
+                <button
+                  type="button"
+                  aria-label="לקחת קלף מהקופה"
+                  title={canDrawFromDeck ? "לזרוק את הבחירה ולקחת מהקופה" : "בחר תחילה קלפים חוקיים"}
+                  disabled={!canDrawFromDeck}
+                  style={{
+                    ...onlineCardBack,
+                    padding: 0,
+                    font: "inherit",
+                    cursor: canDrawFromDeck ? "pointer" : "default",
+                    opacity: canDrawFromDeck ? 1 : 0.65,
+                    outline: canDrawFromDeck ? "3px solid #22c55e" : "none",
+                    outlineOffset: "2px",
+                    appearance: "none",
+                  }}
+                  onClick={() => playOnlineTurn("deck")}
+                >
+                  <OnlineCardBackArtwork />
+                </button>
+              </div>
+
+              <div style={onlinePileBox}>
+                <h3 style={onlinePileTitle}>זרוקים</h3>
+                <div style={onlineDiscardStack}>
+                  {discardPile.length === 0 && <div style={onlineEmptyCard}>ריק</div>}
+
+                  {hiddenDiscardCards.slice(-6).map((card, index) => {
+                    const rotations = [-12, 9, -7, 13, -4, 6];
+
+                    return (
+                      <div
+                        key={card.id}
+                        style={{
+                          ...onlineHiddenDiscardCard,
+                          top: "14px",
+                          left: "48px",
+                          transform: `rotate(${rotations[index]}deg)`,
+                          zIndex: index + 1,
+                        }}
+                      >
+                        <OnlineCardBackArtwork />
+                      </div>
+                    );
+                  })}
+
+                  {visibleDiscardCards.map((card, index) => {
+                    const canTakeCard = canTakeDiscardCard(card.id);
+
+                    return (
+                    <button
+                      key={card.id}
+                      type="button"
+                      aria-label={`לזרוק את הבחירה ולקחת ${getCardLabel(card)} מהזרוקים`}
+                      title={canTakeCard ? `לקחת ${getCardLabel(card)} מהזרוקים` : "בחר תחילה קלפים חוקיים"}
+                      disabled={!canTakeCard}
+                      style={{
+                        ...onlineGameCard,
+                        ...getOnlineCardFaceStyle(card),
+                        padding: 0,
+                        font: "inherit",
+                        color: getCardColor(card),
+                        flex: "0 1 auto",
+                        width: "clamp(40px, 6vh, 58px)",
+                        minWidth: 0,
+                        maxWidth: "clamp(40px, 6vh, 58px)",
+                        margin: 0,
+                        top: "auto",
+                        left: "auto",
+                        transform: "none",
+                        zIndex: index + 10,
+                        filter: "none",
+                        boxShadow: onlineGameCard.boxShadow,
+                        cursor: canTakeCard ? "pointer" : "default",
+                        opacity: 1,
+                        outline: canTakeCard ? "3px solid #22c55e" : "none",
+                        outlineOffset: "2px",
+                        appearance: "none",
+                      }}
+                      onClick={() => playOnlineTurn("discard", card.id)}
+                    >
+                      {renderCard(card)}
+                    </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </section>
+
+            <section
+              style={{
+                ...onlinePlayerArea,
+                ...(isMyTurn && isRoundActive ? onlineActiveArea : {}),
+              }}
+            >
+              <h2 style={onlineSectionHeading}>{playerName}</h2>
+              <div style={onlineHandAndYaniv}>
+                <div style={onlinePlayerHand}>
+                  <div style={onlineCardsRow}>
+                    {sortedPlayerHand.map((card) => {
+                      const isSelected = selectedCards.includes(card.id);
+
+                      return (
+                        <div
+                          key={card.id}
+                          data-game-vibrate="true"
+                          onClick={() => toggleCard(card.id)}
+                          style={{
+                            ...onlineGameCard,
+                            ...getOnlineCardFaceStyle(card),
+                            color: getCardColor(card),
+                            cursor: isMyTurn && isRoundActive ? "pointer" : "default",
+                            transform: isSelected ? "translateY(-12px)" : "translateY(0)",
+                            outline: isSelected
+                              ? hasValidSelection
+                                ? "3px solid #22c55e"
+                                : "3px solid #ef4444"
+                              : "none",
+                            outlineOffset: "2px",
+                          }}
+                        >
+                          {renderCard(card)}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div style={onlineYanivControls}>
+                  <p style={onlinePlayerSum}>{activeRoom.game.playerSum}</p>
+                  <button
+                    data-game-vibrate="true"
+                    style={{
+                      ...onlineYanivButton,
+                      opacity: canCallYaniv && !loading ? 1 : 0.45,
+                      cursor: canCallYaniv && !loading ? "pointer" : "default",
+                    }}
+                    onClick={callOnlineYaniv}
+                    disabled={!canCallYaniv || loading}
+                  >
+                    יניב!
+                  </button>
+                </div>
+              </div>
+            </section>
+          </>
+        )}
       </main>
+
+      {activeRoom?.game &&
+        status &&
+        !["מחפשים יריב...", "נמצא יריב, המשחק התחיל", "נכנסת לתור, מחכים לשחקן נוסף"].includes(status) && (
+          <div style={onlineStatusToast} role="status">{status}</div>
+        )}
+
+      {activeRoom?.game?.roundResult && (
+        <div
+          style={{
+            ...resultBox,
+            ...onlineResultOverlay,
+            ...(activeRoom.game.roundResult.assaf ? assafResultBox : {}),
+            ...(activeRoom.status === "finished" ? finalResultBox : {}),
+          }}
+        >
+          {activeRoom.game.roundResult.assaf && <span style={assafBadge}>אסף!</span>}
+          <strong>
+            {activeRoom.status === "finished" && activeRoom.game.finalResult
+              ? `${activeRoom.game.finalResult.winner} ניצח במשחק`
+              : renderOnlineWinner(activeRoom.game.roundResult)}
+          </strong>
+          <span>{activeRoom.game.roundResult.assaf ? "אסף" : "יניב הצליח"}</span>
+          <div style={resultStats}>
+            <OnlineResultStat
+              label="קורא יניב"
+              value={activeRoom.game.roundResult.caller}
+            />
+            <OnlineResultStat
+              label="יד שלך"
+              value={activeRoom.game.roundResult.sums?.[playerName] ?? "-"}
+            />
+            <OnlineResultStat
+              label="יד יריב"
+              value={activeRoom.game.roundResult.sums?.[opponentName] ?? "-"}
+            />
+            <OnlineResultStat
+              label="נקודות נוספו"
+              value={`${activeRoom.game.roundResult.pointsTarget} +${activeRoom.game.roundResult.pointsAdded}`}
+            />
+          </div>
+          {activeRoom.status === "roundOver" && (
+            <span style={finalOnlineText}>הסיבוב הבא יתחיל מיד...</span>
+          )}
+          {activeRoom.status === "finished" && (
+            <>
+              <span style={finalOnlineText}>המשחק נשמר בסטטיסטיקות של השחקנים הרשומים</span>
+              <BackButton
+                onClick={leaveOnlineRoom}
+                label={tournamentId ? "חזרה לטורניר" : "חזרה לתפריט"}
+              />
+            </>
+          )}
+        </div>
+      )}
     </div>
+  );
+}
+
+function sendRoomLeaveBeacon(roomCode, username) {
+  if (!navigator.sendBeacon) return;
+
+  const url = `${API_BASE_URL}/rooms/${encodeURIComponent(
+    roomCode
+  )}/leave?username=${encodeURIComponent(username)}`;
+  navigator.sendBeacon(url, new Blob([], { type: "text/plain" }));
+}
+
+function OnlineCardBackArtwork() {
+  return (
+    <span aria-hidden="true" style={onlineCardBackArtwork}>
+      <span style={onlineCardBackMedallion}>
+        <span style={onlineCardBackCenter} />
+      </span>
+    </span>
   );
 }
 
@@ -707,23 +767,105 @@ function getRoomStatusText(room) {
 
 function renderCard(card) {
   if (!card) return "-";
-  if (card.rank === 0) return "JOKER";
+  if (card.rank === 0) {
+    return (
+      <div role="img" aria-label="Joker" style={onlineJokerArtwork}>
+        <span style={onlineJokerCornerTop}>✦</span>
+        <svg viewBox="0 0 48 42" aria-hidden="true" style={onlineJokerHat}>
+          <path
+            d="M5 32L10 14L20 27L24 7L29 27L39 14L43 32Q24 39 5 32Z"
+            fill="#8b5cf6"
+            stroke="#facc15"
+            strokeWidth="2.4"
+            strokeLinejoin="round"
+          />
+          <path d="M5 32Q24 39 43 32L41 38Q24 43 7 38Z" fill="#facc15" />
+          <circle cx="10" cy="12" r="4" fill="#ef4444" stroke="#fff1c2" strokeWidth="1.5" />
+          <circle cx="24" cy="5" r="4" fill="#38bdf8" stroke="#fff1c2" strokeWidth="1.5" />
+          <circle cx="40" cy="12" r="4" fill="#22c55e" stroke="#fff1c2" strokeWidth="1.5" />
+          <path d="M17 20L20 17L23 20L20 23Z" fill="#facc15" />
+          <path d="M29 20L32 17L35 20L32 23Z" fill="#facc15" />
+        </svg>
+        <span style={onlineJokerLabel}>JOKER</span>
+        <span style={onlineJokerCornerBottom}>✦</span>
+      </div>
+    );
+  }
 
-  const rankNames = {
-    1: "A",
-    11: "J",
-    12: "Q",
-    13: "K",
-  };
+  const rank = getCardLabel(card).replace(card.suit, "");
 
-  return `${rankNames[card.rank] || card.rank}${card.suit}`;
+  return (
+    <div style={onlineCardFace}>
+      <span style={onlineCardCorner}>{rank}</span>
+      <span style={onlineCardSuit}>{card.suit}</span>
+      <span style={onlineCardCornerBottom}>{rank}</span>
+    </div>
+  );
 }
 
 function getCardColor(card) {
   if (!card) return "#111";
-  if (card.rank === 0) return "#7c3aed";
+  if (card.rank === 0) return "#4c1d95";
 
   return card.suit === "♥" || card.suit === "♦" ? "#dc2626" : "#111";
+}
+
+function getOnlineCardFaceStyle(card) {
+  if (card?.rank !== 0) return {};
+
+  return {
+    background: "linear-gradient(145deg, #ffffff, #f1f5f9)",
+    color: "#4c1d95",
+  };
+}
+
+function getOnlineLastDropIds(game) {
+  if (game?.lastDropIds?.length) return game.lastDropIds;
+
+  const discardPile = game?.discardPile || [];
+  const maxGroupSize = Math.min(4, discardPile.length);
+
+  for (let groupSize = maxGroupSize; groupSize > 1; groupSize -= 1) {
+    const possibleDrop = discardPile.slice(-groupSize);
+    if (isValidDrop(possibleDrop)) return possibleDrop.map((card) => card.id);
+  }
+
+  const topCard = game?.discardTop || discardPile.at(-1);
+  return topCard ? [topCard.id] : [];
+}
+
+function getRemainingLife(score) {
+  return Math.max(0, Math.min(MAX_SCORE, MAX_SCORE - score));
+}
+
+function getOnlineScoreColor(score) {
+  const remaining = getRemainingLife(score);
+  if (remaining <= 30) return "#ef4444";
+  if (remaining <= 70) return "#f59e0b";
+  return "#22c55e";
+}
+
+function OnlineScoreMeter({ score, label }) {
+  const remaining = getRemainingLife(score);
+
+  return (
+    <div
+      style={onlineScoreTrack}
+      role="meter"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={MAX_SCORE}
+      aria-valuenow={remaining}
+    >
+      <div
+        style={{
+          ...onlineScoreFill,
+          width: `${remaining}%`,
+          background: getOnlineScoreColor(score),
+        }}
+      />
+    </div>
+  );
 }
 
 function renderOnlineWinner(result) {
@@ -739,22 +881,6 @@ function OnlineResultStat({ label, value }) {
       <strong style={resultStatValue}>{value}</strong>
     </div>
   );
-}
-
-function getOnlineSelectionHint({
-  hasSelection,
-  hasValidSelection,
-  automaticDiscardCard,
-  isMyTurn,
-}) {
-  if (!isMyTurn) return "ממתינים לתור שלך.";
-  if (!hasSelection) return "בחר קלף, קבוצה או סדרה כדי לבצע מהלך.";
-  if (!hasValidSelection) return "בחירה לא חוקית. צריך קלף בודד, קבוצה או סדרה.";
-  if (automaticDiscardCard) {
-    return `בחירה חוקית. המשחק ייקח מהזרוקים את ${getCardLabel(automaticDiscardCard)}.`;
-  }
-
-  return "בחירה חוקית. המשחק ימשוך קלף מהקופה.";
 }
 
 const page = {
@@ -776,24 +902,6 @@ const gameNav = {
   justifyContent: "space-between",
   gap: "12px",
   pointerEvents: "none",
-};
-
-const navBtn = {
-  minWidth: "100px",
-  height: "42px",
-  padding: "0 18px",
-  borderRadius: "10px",
-  border: "1px solid #ffffff",
-  background: "#50505f",
-  color: "white",
-  fontWeight: "bold",
-  cursor: "pointer",
-  pointerEvents: "auto",
-};
-
-const settingsGameBtn = {
-  ...navBtn,
-  background: "#0078ff",
 };
 
 const shell = {
@@ -861,47 +969,6 @@ const activeRoomBox = {
   border: "1px solid #8c7a22",
   color: "#fef3c7",
   textAlign: "center",
-  fontWeight: "bold",
-};
-
-const yanivActionBtn = {
-  width: "min(150px, 100%)",
-  minHeight: "46px",
-  padding: "11px 18px",
-  borderRadius: "10px",
-  border: "2px solid rgba(255,255,255,0.92)",
-  background: "linear-gradient(180deg, #ef4444, #b91c1c)",
-  color: "white",
-  fontSize: "17px",
-  fontWeight: "bold",
-  cursor: "pointer",
-  boxShadow: "0 10px 20px rgba(127,29,29,0.34)",
-};
-
-const gamePanel = {
-  ...panel,
-  overflow: "hidden",
-};
-
-const gameHeader = {
-  display: "flex",
-  justifyContent: "space-between",
-  alignItems: "center",
-  gap: "14px",
-  marginBottom: "16px",
-};
-
-const mutedText = {
-  color: "#cbd5e1",
-  fontSize: "15px",
-  fontWeight: "bold",
-};
-
-const gameMeta = {
-  display: "flex",
-  gap: "10px",
-  flexWrap: "wrap",
-  color: "#facc15",
   fontWeight: "bold",
 };
 
@@ -977,176 +1044,446 @@ const resultStatValue = {
   overflowWrap: "anywhere",
 };
 
-const finishBtn = {
-  width: "min(220px, 100%)",
-  minHeight: "44px",
-  justifySelf: "center",
-  marginTop: "8px",
-  borderRadius: "10px",
-  border: "2px solid #ffffff",
-  background: "#0078ff",
+const onlineGamePage = {
+  minHeight: 0,
+  height: "100dvh",
+  position: "relative",
+  overflow: "hidden",
+  background: "radial-gradient(circle at center, #166534 0%, #14532d 58%, #0f3d24 100%)",
   color: "white",
-  fontWeight: "bold",
-  cursor: "pointer",
+  direction: "rtl",
+  fontFamily: "Arial",
+  padding: "8px 12px 10px",
+  boxSizing: "border-box",
 };
 
-const onlineBoard = {
+const onlineGameShell = {
+  width: "min(860px, 100%)",
+  height: "100%",
+  minHeight: 0,
+  margin: "0 auto",
   display: "grid",
-  gridTemplateColumns: "minmax(118px, 150px) minmax(118px, 150px) minmax(96px, 120px) minmax(260px, 1fr)",
-  gap: "12px",
-  alignItems: "stretch",
-  padding: "14px",
-  borderRadius: "16px",
-  background: "radial-gradient(circle at center, #166534 0%, #14532d 54%, #0f3d24 100%)",
-  border: "7px solid #6b3f1f",
-  boxShadow: "inset 0 0 0 2px rgba(255,255,255,0.08)",
-  overflowX: "auto",
+  gridTemplateRows: "auto auto minmax(0, 0.85fr) minmax(0, 0.7fr) minmax(0, 1.1fr)",
+  gap: "7px",
+  overflow: "hidden",
+  boxSizing: "border-box",
 };
 
-const playerPanel = {
-  minHeight: "148px",
-  minWidth: 0,
+const onlineGameTitle = {
+  alignSelf: "center",
+  margin: "28px 0 0",
+  color: "#111827",
+  fontFamily: "'Trebuchet MS', system-ui, sans-serif",
+  fontSize: "clamp(24px, 4.2vh, 42px)",
+  fontWeight: 900,
+  lineHeight: 1,
+  textAlign: "center",
+  WebkitTextStroke: "0.4px #f8fafc",
+  textShadow: "0 2px 5px rgba(0,0,0,0.35)",
+};
+
+const onlineScoreBox = {
+  width: "min(620px, 100%)",
+  maxWidth: "100%",
+  margin: "0 auto",
+  padding: "6px 12px",
+  color: "#facc15",
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  gap: "8px",
+  flexWrap: "nowrap",
+  border: "1px solid rgba(203,213,225,0.28)",
+  borderRadius: "12px",
+  background: "radial-gradient(circle at center, #166534 0%, #14532d 58%, #0f3d24 100%)",
+  boxSizing: "border-box",
+};
+
+const onlineScoreItem = {
+  width: "min(180px, 30vw)",
+  display: "grid",
+  gap: "8px",
+};
+
+const onlineScoreLabel = {
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  color: "#f8fafc",
+  fontSize: "14px",
+  fontWeight: "bold",
+};
+
+const onlineScoreName = {
+  maxWidth: "75%",
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+};
+
+const onlineScoreTrack = {
+  direction: "ltr",
+  height: "10px",
+  overflow: "hidden",
+  borderRadius: "999px",
+  background: "rgba(255,255,255,0.18)",
+};
+
+const onlineScoreFill = {
+  height: "100%",
+  borderRadius: "999px",
+  transition: "width 0.35s ease, background 0.35s ease",
+};
+
+const onlineRoundBadge = {
+  minWidth: "70px",
+  display: "grid",
+  gap: "2px",
+  justifyItems: "center",
+  color: "#facc15",
+  fontWeight: "bold",
+};
+
+const onlineRoundHint = {
+  color: "#cbd5e1",
+  fontSize: "12px",
+};
+
+const onlineOpponentArea = {
+  width: "min(820px, 100%)",
+  minHeight: 0,
+  margin: "0 auto",
+  padding: "clamp(5px, 0.9vh, 9px)",
   display: "grid",
   alignContent: "center",
   justifyItems: "center",
-  gap: "7px",
-  padding: "11px",
+  gap: "clamp(12px, 2vh, 20px)",
+  border: "1px solid rgba(203,213,225,0.28)",
   borderRadius: "12px",
-  background: "linear-gradient(180deg, #24242a, #1a1a1f)",
-  border: "1px solid rgba(203,213,225,0.34)",
+  background: "radial-gradient(circle at center, #166534 0%, #14532d 58%, #0f3d24 100%)",
+  boxSizing: "border-box",
   overflow: "hidden",
 };
 
-const activePlayerPanel = {
+const onlineActiveArea = {
   border: "2px solid #facc15",
   boxShadow: "0 0 0 4px rgba(250,204,21,0.16), 0 14px 30px rgba(0,0,0,0.22)",
 };
 
-const avatarCircle = {
-  width: "58px",
-  height: "58px",
-  borderRadius: "50%",
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  background: "#2d2d35",
-  border: "2px solid #78b8ff",
-  fontSize: "28px",
+const onlineSectionHeading = {
+  margin: 0,
+  maxWidth: "90%",
   overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+  color: "#f8fafc",
+  fontSize: "clamp(14px, 2.4vh, 19px)",
 };
 
-const avatarImg = {
-  width: "100%",
-  height: "100%",
-  objectFit: "cover",
+const onlineOpponentHand = {
+  display: "flex",
+  direction: "ltr",
+  justifyContent: "center",
+  gap: "clamp(4px, 1vw, 10px)",
+  width: "min(100%, 350px)",
+  minHeight: 0,
 };
 
-const panelName = {
-  maxWidth: "100%",
-  color: "white",
-  fontSize: "14px",
-  fontWeight: "bold",
-  lineHeight: 1.2,
-  textAlign: "center",
-  overflowWrap: "anywhere",
-};
-
-const turnTag = {
-  minHeight: "26px",
-  padding: "5px 9px",
-  borderRadius: "8px",
-  background: "linear-gradient(180deg, #4a3b10, #2f260d)",
-  color: "#fef3c7",
-  fontSize: "12px",
-  fontWeight: "bold",
-  display: "inline-flex",
+const onlineGameBoard = {
+  width: "min(860px, 100%)",
+  minHeight: 0,
+  margin: "0 auto",
+  padding: "6px",
+  display: "grid",
+  gridTemplateColumns: "minmax(100px, 0.8fr) minmax(125px, 1.1fr)",
   alignItems: "center",
   justifyContent: "center",
+  gap: "8px",
+  border: "5px solid #6b3f1f",
+  borderRadius: "16px",
+  background: "radial-gradient(circle at center, #166534 0%, #14532d 58%, #0f3d24 100%)",
+  boxShadow: "inset 0 0 24px rgba(0,0,0,0.32), 0 10px 24px rgba(0,0,0,0.32)",
+  overflow: "hidden",
+  boxSizing: "border-box",
 };
 
-const onlinePile = {
+const onlinePileBox = {
+  minWidth: 0,
   display: "grid",
-  gap: "10px",
   justifyItems: "center",
   alignContent: "center",
-  minWidth: 0,
+  gap: "4px",
+  textAlign: "center",
 };
 
-const onlineHand = {
+const onlinePileTitle = {
+  margin: 0,
+  color: "#f8fafc",
+  fontSize: "clamp(12px, 2vh, 16px)",
+};
+
+const onlineDiscardStack = {
+  position: "relative",
+  display: "flex",
+  direction: "ltr",
+  alignItems: "center",
+  justifyContent: "center",
+  gap: "2px",
+  width: "clamp(100px, 16vh, 140px)",
+  height: "clamp(56px, 9vh, 74px)",
+  margin: "0 auto",
+};
+
+const onlinePlayerArea = {
+  width: "min(900px, 100%)",
+  minHeight: 0,
+  margin: "0 auto",
+  padding: "clamp(5px, 0.9vh, 9px)",
   display: "grid",
-  gap: "11px",
   alignContent: "center",
-  minWidth: 0,
+  justifyItems: "center",
+  gap: "clamp(12px, 2vh, 20px)",
+  border: "1px solid rgba(203,213,225,0.28)",
+  borderRadius: "12px",
+  background: "radial-gradient(circle at center, #166534 0%, #14532d 58%, #0f3d24 100%)",
+  boxSizing: "border-box",
   overflow: "hidden",
 };
 
-const selectionHintBox = {
-  minHeight: "34px",
+const onlineHandAndYaniv = {
+  width: "100%",
+  minWidth: 0,
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  gap: "clamp(6px, 2vw, 16px)",
+  direction: "rtl",
+};
+
+const onlinePlayerHand = {
+  width: "min(100%, 350px)",
+  minWidth: 0,
+  display: "grid",
+  justifyItems: "center",
+  gap: "clamp(6px, 1vh, 10px)",
+};
+
+const onlineCardsRow = {
+  width: "100%",
+  minWidth: 0,
+  display: "grid",
+  gridTemplateColumns: "repeat(5, minmax(0, 1fr))",
+  alignItems: "center",
+  justifyItems: "center",
+  gap: "4px",
+  direction: "ltr",
+};
+
+const onlineGameCard = {
+  position: "relative",
+  width: "clamp(40px, 6vh, 58px)",
+  height: "clamp(56px, 8.8vh, 72px)",
+  minHeight: 0,
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  border: "5px solid #111111",
+  borderRadius: "8px",
+  boxSizing: "border-box",
+  background: "linear-gradient(145deg, #ffffff, #f1f5f9)",
+  color: "#111",
+  fontSize: "clamp(12px, 1.8vh, 16px)",
+  fontWeight: "bold",
+  boxShadow: "0 8px 16px rgba(0,0,0,0.33)",
+  userSelect: "none",
+};
+
+const onlineCardFace = {
+  width: "100%",
+  height: "100%",
+  position: "relative",
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+};
+
+const onlineCardCorner = {
+  position: "absolute",
+  top: "7px",
+  left: "8px",
+  fontSize: "14px",
+  lineHeight: 1,
+};
+
+const onlineCardSuit = {
+  fontSize: "clamp(19px, 3vh, 27px)",
+  lineHeight: 1,
+};
+
+const onlineCardCornerBottom = {
+  ...onlineCardCorner,
+  top: "auto",
+  left: "auto",
+  right: "9px",
+  bottom: "8px",
+  transform: "rotate(180deg)",
+};
+
+const onlineJokerArtwork = {
+  position: "absolute",
+  inset: "4px",
+  border: "1px solid rgba(250,204,21,0.88)",
+  borderRadius: "4px",
+  background: "radial-gradient(circle at 50% 34%, #ffffff, #f1f5f9 82%)",
+  display: "flex",
+  flexDirection: "column",
+  alignItems: "center",
+  justifyContent: "center",
+  gap: "1px",
+  overflow: "hidden",
+};
+
+const onlineJokerCornerTop = {
+  position: "absolute",
+  top: "1px",
+  left: "3px",
+  color: "#6d28d9",
+  fontSize: "8px",
+  lineHeight: 1,
+};
+
+const onlineJokerCornerBottom = {
+  ...onlineJokerCornerTop,
+  top: "auto",
+  left: "auto",
+  right: "3px",
+  bottom: "1px",
+  transform: "rotate(180deg)",
+};
+
+const onlineJokerHat = {
+  width: "78%",
+  height: "55%",
+  overflow: "visible",
+  flexShrink: 0,
+};
+
+const onlineJokerLabel = {
+  color: "#4c1d95",
+  fontSize: "clamp(5px, 0.9vh, 7px)",
+  fontWeight: 900,
+  letterSpacing: "0.08em",
+  lineHeight: 1,
+  textShadow: "0 1px 2px rgba(76,29,149,0.12)",
+};
+
+const onlineCardBack = {
+  ...onlineGameCard,
+  flex: "0 1 auto",
+  overflow: "hidden",
+  background: "linear-gradient(145deg, #fffef8, #e8e4d8)",
+};
+
+const onlineCardBackArtwork = {
+  position: "absolute",
+  inset: 3,
   display: "grid",
   placeItems: "center",
-  padding: "7px 10px",
-  borderRadius: "9px",
-  background: "rgba(22,101,52,0.3)",
-  border: "1px solid rgba(134,239,172,0.34)",
-  color: "#dcfce7",
+  boxSizing: "border-box",
+  border: "1px solid rgba(174,184,200,0.95)",
+  borderRadius: "5px",
+  background:
+    "repeating-linear-gradient(45deg, rgba(25,29,36,0.12) 0 2px, transparent 2px 7px), repeating-linear-gradient(-45deg, rgba(25,29,36,0.08) 0 2px, transparent 2px 7px), linear-gradient(145deg, #fffef8, #e8e4d8)",
+};
+
+const onlineCardBackMedallion = {
+  width: "30%",
+  aspectRatio: "1",
+  display: "grid",
+  placeItems: "center",
+  transform: "rotate(45deg)",
+  border: "2px solid #c4ccd8",
+  borderRadius: "4px",
+  background: "rgba(25,29,36,0.9)",
+  boxShadow: "0 0 0 2px rgba(196,204,216,0.32)",
+};
+
+const onlineCardBackCenter = {
+  width: "38%",
+  aspectRatio: "1",
+  background: "linear-gradient(145deg, #f4f7fb, #aeb8c8)",
+  borderRadius: "2px",
+};
+
+const onlineEmptyCard = {
+  ...onlineGameCard,
+  opacity: 0.45,
+  color: "#64748b",
+};
+
+const onlineHiddenDiscardCard = {
+  ...onlineCardBack,
+  position: "absolute",
+  opacity: 0.35,
+  filter: "grayscale(1)",
+  pointerEvents: "none",
+};
+
+const onlineYanivControls = {
+  display: "grid",
+  justifyItems: "center",
+  gap: "2px",
+  transform: "translateX(-35px)",
+};
+
+const onlinePlayerSum = {
+  margin: "0 0 44px",
+  color: "#facc15",
+  fontSize: "clamp(12px, 1.8vh, 16px)",
+  fontWeight: "bold",
+};
+
+const onlineYanivButton = {
+  minHeight: "36px",
+  margin: "4px",
+  padding: "6px 16px",
+  border: "2px solid #ffffff",
+  borderRadius: "10px",
+  background: "linear-gradient(180deg, #ef4444, #b91c1c)",
+  color: "white",
+  fontSize: "16px",
+  fontWeight: "bold",
+  cursor: "pointer",
+};
+
+const onlineStatusToast = {
+  position: "absolute",
+  zIndex: 15,
+  top: "60px",
+  left: "50%",
+  transform: "translateX(-50%)",
+  maxWidth: "min(90%, 520px)",
+  padding: "8px 12px",
+  borderRadius: "10px",
+  background: "rgba(127,29,29,0.94)",
+  color: "#fecaca",
   fontSize: "13px",
   fontWeight: "bold",
   textAlign: "center",
 };
 
-const invalidHintBox = {
-  background: "rgba(127,29,29,0.4)",
-  border: "1px solid rgba(252,165,165,0.48)",
-  color: "#fecaca",
-};
-
-const cardsRow = {
-  display: "grid",
-  gridTemplateColumns: "repeat(auto-fit, minmax(44px, 56px))",
-  direction: "ltr",
-  gap: "8px 7px",
-  minWidth: 0,
-  alignItems: "center",
-};
-
-const onlineCard = {
-  width: "100%",
-  maxWidth: "56px",
-  aspectRatio: "2 / 2.9",
-  minHeight: "64px",
-  borderRadius: "9px",
-  background: "linear-gradient(145deg, #ffffff, #f1f5f9)",
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  fontSize: "16px",
-  fontWeight: "bold",
-  border: "1px solid rgba(15,23,42,0.16)",
-  boxShadow: "0 8px 16px rgba(0,0,0,0.3)",
-  transition: "0.2s",
-};
-
-const turnActions = {
-  display: "flex",
-  gap: "10px",
-  flexWrap: "wrap",
-  justifyContent: "flex-start",
-};
-
-const yanivActionBox = {
-  display: "grid",
-  gap: "7px",
-};
-
-const yanivHint = {
-  color: "#cbd5e1",
-  fontSize: "13px",
-  fontWeight: "bold",
-};
-
-const roomsTitle = {
+const onlineResultOverlay = {
+  position: "fixed",
+  zIndex: 20,
+  top: "50%",
+  left: "50%",
+  width: "min(460px, calc(100% - 32px))",
+  maxHeight: "80dvh",
+  overflow: "auto",
   margin: 0,
-  fontSize: "24px",
+  transform: "translate(-50%, -50%)",
+  background: "rgba(15,23,42,0.97)",
+  boxShadow: "0 18px 45px rgba(0,0,0,0.45)",
 };
 
 export default OnlineShowdown;
