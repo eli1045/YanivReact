@@ -5,6 +5,7 @@ import SettingsButton from "../components/SettingsButton";
 import { useAuth } from "../hooks/useAuth";
 import { useGame } from "../hooks/useGame";
 import { API_BASE_URL } from "../services/api";
+import { getGuestOnlineName } from "../utils/guestPlayer";
 import {
   MAX_SCORE,
   YANIV_LIMIT,
@@ -18,7 +19,9 @@ function MachineGame() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { user } = useAuth();
-  const playerDisplayName = user?.isGuest ? "אורח" : user?.username || "אורח";
+  const playerDisplayName = user?.isGuest
+    ? getGuestOnlineName()
+    : user?.username || "אורח";
   const [selectedCards, setSelectedCards] = useState([]);
   const [savedGameKey, setSavedGameKey] = useState("");
   const [saveStatus, setSaveStatus] = useState("");
