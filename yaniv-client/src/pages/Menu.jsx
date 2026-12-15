@@ -180,9 +180,11 @@ function Menu() {
       <main style={stage}>
         <header style={topBar}>
           <button
-            style={profileButton}
-            onClick={() => (user.isGuest ? null : navigate("/profile"))}
-            title="פרופיל"
+            style={{ ...profileButton, ...(user.isGuest ? disabledProfileButton : {}) }}
+            onClick={() => navigate("/profile")}
+            disabled={user.isGuest}
+            title={user.isGuest ? "הפרופיל זמין למשתמשים רשומים" : "פרופיל"}
+            aria-label="פרופיל"
           >
             <img src={avatarSource || defaultProfileImage} alt="" style={avatarImg} />
           </button>
@@ -303,6 +305,11 @@ const profileButton = {
   display: "grid",
   placeItems: "center",
   boxSizing: "border-box",
+};
+
+const disabledProfileButton = {
+  cursor: "not-allowed",
+  opacity: 0.65,
 };
 
 const avatarImg = {

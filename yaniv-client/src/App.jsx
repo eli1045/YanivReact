@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { BrowserRouter, Routes, Route, useLocation, useNavigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "./hooks/useAuth";
 import {
   DEFAULT_AUDIO_SETTINGS,
@@ -197,8 +197,8 @@ function AnimatedRoutes() {
           <Route path="/menu" element={<Menu />} />
           <Route path="/machine-game" element={<MachineGame />} />
           <Route path="/online-showdown" element={<OnlineShowdown />} />
-          <Route path="/profile" element={<Profile />} />
-          <Route path="/profile/edit" element={<EditProfile />} />
+          <Route path="/profile" element={user.isGuest ? <Navigate to="/menu" replace /> : <Profile />} />
+          <Route path="/profile/edit" element={user.isGuest ? <Navigate to="/menu" replace /> : <EditProfile />} />
           <Route path="/instructions" element={<Instructions />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/tournament" element={<Tournament />} />
