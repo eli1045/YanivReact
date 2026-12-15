@@ -53,7 +53,7 @@ function Profile() {
 
           <div style={headerCenter}>
             <h1 style={title}>הפרופיל שלי</h1>
-            <p style={subtitle}>{user.isGuest ? "משתמש אורח" : `@${user.username}`}</p>
+            <p style={subtitle}>{user.isGuest ? "משתמש אורח" : user.username}</p>
           </div>
 
           {!user.isGuest ? (
